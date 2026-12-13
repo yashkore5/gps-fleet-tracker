@@ -1,82 +1,156 @@
 import axios from "axios";
-import { useEffect, useState } from "react";
-import { MapContainer, TileLayer } from "react-leaflet";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  createTrackingSocket,
+  fetchLiveFleet,
+  renameDevice,
+} from "./api/tracking";
+import { FleetMap, type FocusTarget } from "./components/FleetMap";
+import {
+  FleetSidebar,
+  type ConnectionState,
+} from "./components/FleetSidebar";
+import { computeVehicleStatus, mergeLocationUpdate } from "./lib/fleet";
+import type { LiveVehicle } from "./types/tracking";
 
-interface HealthResponse {
-  ok: boolean;
-  service: string;
-  timestamp: string;
-}
+const STATUS_REFRESH_INTERVAL_MS = 5000;
 
-const INDIA_CENTER: [number, number] = [20.5937, 78.9629];
-const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:5000";
-
-function formatIst(utcIso: string): string {
-  return new Intl.DateTimeFormat("en-IN", {
-    timeZone: "Asia/Kolkata",
-    dateStyle: "medium",
-    timeStyle: "medium",
-  }).format(new Date(utcIso));
+function extractErrorMessage(err: unknown, fallback: string): string {
+  if (axios.isAxiosError(err)) {
+    const apiError = (err.response?.data as { error?: unknown } | undefined)
+      ?.error;
+    if (typeof apiError === "string" && apiError.trim()) {
+      return apiError;
+    }
+  }
+  return err instanceof Error ? err.message : fallback;
 }
 
 export default function App() {
-  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [vehicles, setVehicles] = useState<LiveVehicle[]>([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [connectionState, setConnectionState] =
+    useState<ConnectionState>("connecting");
+  const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(
+    null,
+  );
+  const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null);
+  const focusNonceRef = useRef(0);
+
+  const loadFleet = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await fetchLiveFleet();
+      const nowMs = Date.now();
+      setVehicles(
+        data.map((vehicle) => ({
+          ...vehicle,
+          status: computeVehicleStatus(vehicle.receivedAt, nowMs),
+        })),
+      );
+      setError(null);
+    } catch (err) {
+      setError(extractErrorMessage(err, "Unable to load live fleet data"));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let active = true;
+    void loadFleet();
+  }, [loadFleet]);
 
-    axios
-      .get<HealthResponse>(`${API_URL}/api/health`, { timeout: 5000 })
-      .then((res) => {
-        if (active) {
-          setHealth(res.data);
-          setError(null);
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setHealth(null);
-          setError("Backend unreachable");
-        }
-      });
+  useEffect(() => {
+    const socket = createTrackingSocket();
+
+    socket.on("connect", () => {
+      setConnectionState("connected");
+    });
+
+    socket.on("disconnect", () => {
+      setConnectionState("disconnected");
+    });
+
+    socket.on("connect_error", () => {
+      setConnectionState("disconnected");
+    });
+
+    socket.on("location:update", (payload) => {
+      setVehicles((prev) => mergeLocationUpdate(prev, payload));
+    });
 
     return () => {
-      active = false;
+      socket.disconnect();
     };
   }, []);
 
-  return (
-    <div className="flex h-screen flex-col bg-slate-950 text-slate-100">
-      <header className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
-        <h1 className="text-base font-semibold tracking-tight">
-          GPS Fleet Tracker
-        </h1>
-        <div className="flex items-center gap-2 text-xs">
-          {health?.ok ? (
-            <span className="rounded-full bg-emerald-950 px-2.5 py-1 text-emerald-300 ring-1 ring-emerald-700">
-              API Online · {formatIst(health.timestamp)} IST
-            </span>
-          ) : (
-            <span className="rounded-full bg-amber-950 px-2.5 py-1 text-amber-300 ring-1 ring-amber-700">
-              {error ?? "Checking API..."}
-            </span>
-          )}
-        </div>
-      </header>
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const nowMs = Date.now();
+      setVehicles((prev) => {
+        let changed = false;
+        const next = prev.map((vehicle) => {
+          const nextStatus = computeVehicleStatus(vehicle.receivedAt, nowMs);
+          if (nextStatus === vehicle.status) {
+            return vehicle;
+          }
+          changed = true;
+          return { ...vehicle, status: nextStatus };
+        });
+        return changed ? next : prev;
+      });
+    }, STATUS_REFRESH_INTERVAL_MS);
 
-      <main className="flex-1">
-        <MapContainer
-          center={INDIA_CENTER}
-          zoom={5}
-          className="h-full w-full"
-        >
-          <TileLayer
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-          />
-        </MapContainer>
-      </main>
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const handleSelectFromSidebar = useCallback((vehicleId: string) => {
+    setSelectedVehicleId(vehicleId);
+    focusNonceRef.current += 1;
+    setFocusTarget({ vehicleId, nonce: focusNonceRef.current });
+  }, []);
+
+  const handleRenameDevice = useCallback(
+    async (deviceId: string, deviceName: string) => {
+      try {
+        const updated = await renameDevice(deviceId, deviceName);
+        setVehicles((prev) =>
+          prev.map((v) =>
+            v.deviceId === updated.deviceId
+              ? { ...v, deviceName: updated.deviceName }
+              : v,
+          ),
+        );
+      } catch (err) {
+        throw new Error(
+          extractErrorMessage(err, "Failed to rename controller"),
+        );
+      }
+    },
+    [],
+  );
+
+  return (
+    <div className="flex h-screen w-screen overflow-hidden bg-slate-950 text-slate-100">
+      <FleetSidebar
+        vehicles={vehicles}
+        selectedVehicleId={selectedVehicleId}
+        connectionState={connectionState}
+        loading={loading}
+        error={error}
+        onSelectVehicle={handleSelectFromSidebar}
+        onRenameDevice={handleRenameDevice}
+        onRetryFetch={() => void loadFleet()}
+      />
+      <FleetMap
+        vehicles={vehicles}
+        selectedVehicleId={selectedVehicleId}
+        focusTarget={focusTarget}
+        onSelectVehicle={setSelectedVehicleId}
+      />
     </div>
   );
 }
