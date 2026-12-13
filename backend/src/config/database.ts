@@ -13,7 +13,11 @@ export function getDatabaseState(): string {
   return READY_STATES[mongoose.connection.readyState] ?? "disconnected";
 }
 
-export async function connectDatabase(logger: Logger, server?: Server): Promise<void> {
+export async function connectDatabase(
+  logger: Logger,
+  server?: Server,
+  onShutdown?: () => Promise<void>,
+): Promise<void> {
   const uri = process.env.MONGODB_URI;
   if (!uri) {
     throw new Error("MONGODB_URI environment variable is required");
@@ -45,6 +49,9 @@ export async function connectDatabase(logger: Logger, server?: Server): Promise<
         await new Promise<void>((resolve, reject) => {
           server.close((err) => (err ? reject(err) : resolve()));
         });
+      }
+      if (onShutdown) {
+        await onShutdown();
       }
       await mongoose.connection.close();
       process.exit(0);
