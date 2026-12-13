@@ -1,7 +1,9 @@
 import { Device, type DeviceStatus } from "../models/Device";
 import { GpsTelemetry } from "../models/GpsTelemetry";
 import { LatestLocation } from "../models/LatestLocation";
+import { Vehicle } from "../models/Vehicle";
 import { validateTelemetryPayload } from "../mqtt/telemetryValidator";
+import type { LocationUpdatePayload } from "../realtime/socket";
 
 const ONLINE_THRESHOLD_MS = 30_000;
 const DELAYED_THRESHOLD_MS = 60_000;
@@ -13,6 +15,7 @@ export interface ProcessGpsReadingResult {
   deviceId: string;
   vehicleId: string;
   deviceTimestamp: Date;
+  locationUpdate?: LocationUpdatePayload;
 }
 
 export function computeHeartbeatStatus(
@@ -47,7 +50,7 @@ export async function processGpsReading(
   const reading = validateTelemetryPayload(rawPayload);
 
   const device = await Device.findOne({ deviceId: reading.deviceId })
-    .select("_id vehicleId")
+    .select("_id deviceName vehicleId")
     .lean();
 
   if (!device || !device.vehicleId) {
@@ -135,6 +138,28 @@ export async function processGpsReading(
     latestUpdated = retry.modifiedCount > 0;
   }
 
+  let locationUpdate: LocationUpdatePayload | undefined;
+  if (latestUpdated) {
+    const vehicle = await Vehicle.findById(device.vehicleId)
+      .select("vehicleNumber vehicleName")
+      .lean();
+    if (vehicle) {
+      locationUpdate = {
+        vehicleId: vehicleIdStr,
+        vehicleNumber: vehicle.vehicleNumber,
+        vehicleName: vehicle.vehicleName,
+        deviceId: reading.deviceId,
+        deviceName: device.deviceName,
+        latitude: reading.latitude,
+        longitude: reading.longitude,
+        speed: reading.speed,
+        deviceTimestamp: reading.deviceTimestamp,
+        receivedAt,
+        status: deviceStatus,
+      };
+    }
+  }
+
   return {
     accepted: true,
     duplicate: false,
@@ -142,5 +167,6 @@ export async function processGpsReading(
     deviceId: reading.deviceId,
     vehicleId: vehicleIdStr,
     deviceTimestamp: reading.deviceTimestamp,
+    ...(locationUpdate ? { locationUpdate } : {}),
   };
 }

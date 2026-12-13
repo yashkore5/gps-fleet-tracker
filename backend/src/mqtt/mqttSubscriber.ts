@@ -1,5 +1,6 @@
 import type { MqttClient } from "mqtt";
 import type { Logger } from "pino";
+import { emitLocationUpdate } from "../realtime/socket";
 import { processGpsReading } from "../services/telemetry.service";
 
 const TOPIC_DEVICE_REGEX = /^fleet\/device\/([^/]+)\/telemetry$/;
@@ -36,6 +37,10 @@ async function handleTelemetryMessage(
 
   try {
     const result = await processGpsReading(normalizedPayload);
+    if (result.accepted && result.latestUpdated && result.locationUpdate) {
+      emitLocationUpdate(result.locationUpdate);
+    }
+
     if (result.duplicate) {
       logger.debug(
         { deviceId: result.deviceId, deviceTimestamp: result.deviceTimestamp },

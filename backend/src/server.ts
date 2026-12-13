@@ -6,6 +6,7 @@ import app from "./app";
 import { connectDatabase } from "./config/database";
 import { connectMqtt, disconnectMqtt } from "./mqtt/mqttClient";
 import { attachTelemetrySubscriber } from "./mqtt/mqttSubscriber";
+import { closeSocketServer, initSocketServer } from "./realtime/socket";
 
 const logger = pino({
   level: process.env.LOG_LEVEL ?? "info",
@@ -22,8 +23,10 @@ async function start(): Promise<void> {
       if (mqttClient) {
         await disconnectMqtt(mqttClient, logger);
       }
+      await closeSocketServer(logger);
     });
 
+    initSocketServer(server, logger);
     mqttClient = connectMqtt(logger);
     attachTelemetrySubscriber(mqttClient, logger);
 

@@ -45,13 +45,13 @@ export async function connectDatabase(
     logger.info({ signal }, "Shutting down gracefully");
 
     try {
+      if (onShutdown) {
+        await onShutdown();
+      }
       if (server?.listening) {
         await new Promise<void>((resolve, reject) => {
           server.close((err) => (err ? reject(err) : resolve()));
         });
-      }
-      if (onShutdown) {
-        await onShutdown();
       }
       await mongoose.connection.close();
       process.exit(0);
