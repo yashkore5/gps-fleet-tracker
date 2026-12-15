@@ -1,1 +1,34 @@
 @import "tailwindcss";
+
+:root,
+[data-theme="slate"] {
+  --fleet-bg: #020617;
+  --fleet-surface: #0f172a;
+  --fleet-surface-alt: #1e293b;
+  --fleet-border: #1e293b;
+  --fleet-text: #f1f5f9;
+  --fleet-text-muted: #94a3b8;
+}
+
+[data-theme="midnight"] {
+  --fleet-bg: #000000;
+  --fleet-surface: #09090b;
+  --fleet-surface-alt: #18181b;
+  --fleet-border: #27272a;
+  --fleet-text: #fafafa;
+  --fleet-text-muted: #a1a1aa;
+}
+
+[data-theme="light"] {
+  --fleet-bg: #f1f5f9;
+  --fleet-surface: #ffffff;
+  --fleet-surface-alt: #f8fafc;
+  --fleet-border: #cbd5e1;
+  --fleet-text: #0f172a;
+  --fleet-text-muted: #475569;
+}
+
+/* Invert only OSM map tiles in dark-tile mode so markers, labels, and popups keep crisp colors. */
+.fleet-map-dark-tiles .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%);
+}

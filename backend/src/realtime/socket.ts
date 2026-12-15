@@ -1,6 +1,7 @@
 import type { Server as HttpServer } from "node:http";
 import type { Logger } from "pino";
 import { Server as SocketIOServer } from "socket.io";
+import type { AlertType } from "../models/Alert";
 import type { DeviceStatus } from "../models/Device";
 
 export interface LocationUpdatePayload {
@@ -15,6 +16,20 @@ export interface LocationUpdatePayload {
   deviceTimestamp: Date;
   receivedAt: Date;
   status: DeviceStatus;
+}
+
+export interface AlertNewPayload {
+  id: string;
+  vehicleId: string;
+  vehicleNumber: string | null;
+  vehicleName: string | null;
+  geofenceId: string | null;
+  geofenceName: string | null;
+  geofenceCategory: string | null;
+  type: AlertType;
+  message: string;
+  triggeredAt: Date;
+  isRead: boolean;
 }
 
 let io: SocketIOServer | null = null;
@@ -45,6 +60,11 @@ export function initSocketServer(
 /** Broadcast an accepted latest vehicle location update to all connected clients. */
 export function emitLocationUpdate(payload: LocationUpdatePayload): void {
   io?.emit("location:update", payload);
+}
+
+/** Broadcast a newly triggered geofence/operational alert to all connected clients. */
+export function emitAlertNew(payload: AlertNewPayload): void {
+  io?.emit("alert:new", payload);
 }
 
 /** Disconnect Socket.IO clients and close the server during graceful shutdown. */

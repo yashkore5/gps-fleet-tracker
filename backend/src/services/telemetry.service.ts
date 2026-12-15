@@ -4,9 +4,10 @@ import { LatestLocation } from "../models/LatestLocation";
 import { Vehicle } from "../models/Vehicle";
 import { validateTelemetryPayload } from "../mqtt/telemetryValidator";
 import type { LocationUpdatePayload } from "../realtime/socket";
+import { computeHeartbeatStatus } from "../utils/heartbeat";
+import { evaluateTelemetryGeofences } from "./geofence.service";
 
-const ONLINE_THRESHOLD_MS = 30_000;
-const DELAYED_THRESHOLD_MS = 60_000;
+export { computeHeartbeatStatus };
 
 export interface ProcessGpsReadingResult {
   accepted: boolean;
@@ -16,23 +17,6 @@ export interface ProcessGpsReadingResult {
   vehicleId: string;
   deviceTimestamp: Date;
   locationUpdate?: LocationUpdatePayload;
-}
-
-export function computeHeartbeatStatus(
-  lastSeenAt: Date | null,
-  now: Date = new Date(),
-): DeviceStatus {
-  if (!lastSeenAt) {
-    return "offline";
-  }
-  const elapsedMs = now.getTime() - lastSeenAt.getTime();
-  if (elapsedMs < ONLINE_THRESHOLD_MS) {
-    return "online";
-  }
-  if (elapsedMs <= DELAYED_THRESHOLD_MS) {
-    return "delayed";
-  }
-  return "offline";
 }
 
 function isDuplicateKeyError(err: unknown): boolean {
@@ -109,6 +93,10 @@ export async function processGpsReading(
     status: deviceStatus,
   };
 
+  const prevLatest = await LatestLocation.findOne({ vehicleId: device.vehicleId })
+    .select("latitude longitude")
+    .lean();
+
   let latestUpdated = false;
   try {
     const result = await LatestLocation.updateOne(
@@ -157,6 +145,20 @@ export async function processGpsReading(
         receivedAt,
         status: deviceStatus,
       };
+
+      // Non-blocking geofence & trip auto-transition hook so MQTT telemetry ingestion never fails.
+      void evaluateTelemetryGeofences({
+        vehicleId: vehicleIdStr,
+        vehicleNumber: vehicle.vehicleNumber,
+        vehicleName: vehicle.vehicleName,
+        latitude: reading.latitude,
+        longitude: reading.longitude,
+        deviceTimestamp: reading.deviceTimestamp,
+        prevLatitude: prevLatest?.latitude ?? null,
+        prevLongitude: prevLatest?.longitude ?? null,
+      }).catch((err) => {
+        console.warn("Non-fatal geofence evaluation failure:", err);
+      });
     }
   }
 

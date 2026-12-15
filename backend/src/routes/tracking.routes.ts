@@ -12,10 +12,12 @@ import { Vehicle } from "../models/Vehicle";
 import {
   DEFAULT_MAX_POINTS,
   DEFAULT_MIN_STOP_SEC,
+  DEFAULT_MIN_TRIP_BREAK_SEC,
   IST_TIMEZONE,
-  getTodayIstDateString,
+  getDailyVehicleReport,
   getVehicleHistory,
   istDateToUtcRange,
+  type TripAnalyticsResult,
 } from "../services/history.service";
 import { computeHeartbeatStatus } from "../services/telemetry.service";
 
@@ -74,6 +76,10 @@ const historyQuerySchema = z
     from: z.iso.datetime({ offset: true }).optional(),
     to: z.iso.datetime({ offset: true }).optional(),
     minStopSec: optionalPositiveInt(DEFAULT_MIN_STOP_SEC, "minStopSec"),
+    minTripBreakSec: optionalPositiveInt(
+      DEFAULT_MIN_TRIP_BREAK_SEC,
+      "minTripBreakSec",
+    ),
     maxPoints: optionalPositiveInt(DEFAULT_MAX_POINTS, "maxPoints"),
   })
   .superRefine((data, ctx) => {
@@ -203,28 +209,50 @@ trackingRouter.get(
       }
 
       const { vehicleId } = parsedParams.data;
-      const vehicle = await Vehicle.findById(vehicleId)
-        .select("vehicleNumber vehicleName vehicleType status")
-        .lean();
+      const [vehicle, device] = await Promise.all([
+        Vehicle.findById(vehicleId)
+          .select("vehicleNumber vehicleName vehicleType status")
+          .lean(),
+        Device.findOne({ vehicleId }).select("deviceId deviceName").lean(),
+      ]);
 
       if (!vehicle) {
         res.status(404).json({ error: `Vehicle "${vehicleId}" not found` });
         return;
       }
 
-      const { date, from: rawFrom, to: rawTo, minStopSec, maxPoints } = parsedQuery.data;
-      const { from, to } =
-        rawFrom !== undefined && rawTo !== undefined
-          ? { from: new Date(rawFrom), to: new Date(rawTo) }
-          : istDateToUtcRange(date ?? getTodayIstDateString());
-
-      const history = await getVehicleHistory({
-        vehicleId: vehicle._id,
-        from,
-        to,
+      const {
+        date,
+        from: rawFrom,
+        to: rawTo,
         minStopSec,
+        minTripBreakSec,
         maxPoints,
-      });
+      } = parsedQuery.data;
+
+      let resolvedRange: { from: Date; to: Date };
+      let history: TripAnalyticsResult;
+      if (rawFrom !== undefined && rawTo !== undefined) {
+        resolvedRange = { from: new Date(rawFrom), to: new Date(rawTo) };
+        history = await getVehicleHistory({
+          vehicleId: vehicle._id,
+          from: resolvedRange.from,
+          to: resolvedRange.to,
+          minStopSec,
+          minTripBreakSec,
+          maxPoints,
+        });
+      } else {
+        const report = await getDailyVehicleReport({
+          vehicleId: vehicle._id,
+          date,
+          minStopSec,
+          minTripBreakSec,
+          maxPoints,
+        });
+        resolvedRange = report.range;
+        history = report;
+      }
 
       res.status(200).json({
         vehicle: {
@@ -233,13 +261,16 @@ trackingRouter.get(
           vehicleName: vehicle.vehicleName,
           vehicleType: vehicle.vehicleType,
           status: vehicle.status,
+          deviceId: device?.deviceId ?? null,
+          deviceName: device?.deviceName ?? null,
         },
         range: {
-          from,
-          to,
+          from: resolvedRange.from,
+          to: resolvedRange.to,
           timezone: IST_TIMEZONE,
         },
         summary: history.summary,
+        trips: history.trips,
         stops: history.stops,
         points: history.points,
       });

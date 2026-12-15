@@ -1,82 +1,178 @@
-import { Check, Cpu, Gauge, Pencil, Radio, RefreshCw, X } from "lucide-react";
-import { useState, type FormEvent } from "react";
-import { hasValidCoordinates } from "../lib/fleet";
-import type { LiveVehicle, VehicleStatus } from "../types/tracking";
+import {
+  Check,
+  Cpu,
+  FileBarChart2,
+  Fuel,
+  Gauge,
+  History,
+  MapPinned,
+  Pencil,
+  Radio,
+  RefreshCw,
+  Route,
+  Search,
+  Settings,
+  Truck,
+  X,
+} from "lucide-react";
+import { useState, type FormEvent, type ReactNode } from "react";
+import {
+  getDisplayVehicleStatus,
+  getVehicleDisplayLabel,
+  hasValidCoordinates,
+} from "../lib/fleet";
+import type { DisplayVehicleStatus, LiveVehicle } from "../types/tracking";
 
 export type ConnectionState = "connected" | "connecting" | "disconnected";
+export type SidebarSection =
+  | "vehicles"
+  | "history"
+  | "reports"
+  | "zones"
+  | "trips"
+  | "operations"
+  | "settings";
 
 interface FleetSidebarProps {
+  section: SidebarSection;
+  onSectionChange: (section: SidebarSection) => void;
   vehicles: LiveVehicle[];
   selectedVehicleId: string | null;
   connectionState: ConnectionState;
   loading: boolean;
   error: string | null;
+  isLight: boolean;
+  unreadAlertsCount?: number;
   onSelectVehicle: (vehicleId: string) => void;
   onRenameDevice: (deviceId: string, deviceName: string) => Promise<void>;
   onRetryFetch: () => void;
+  dailyPanelContent?: ReactNode;
+  historyContent?: ReactNode;
+  reportsContent?: ReactNode;
+  zonesContent?: ReactNode;
+  tripsContent?: ReactNode;
+  operationsContent?: ReactNode;
+  settingsContent?: ReactNode;
 }
 
-const STATUS_BADGE: Record<
-  VehicleStatus,
-  { label: string; badgeClass: string; dotClass: string }
+const DISPLAY_BADGE: Record<
+  DisplayVehicleStatus,
+  { label: string; darkClass: string; lightClass: string; dotClass: string }
 > = {
-  online: {
-    label: "Online",
-    badgeClass: "bg-emerald-950/80 text-emerald-300 ring-1 ring-emerald-700/70",
+  moving: {
+    label: "Moving",
+    darkClass: "bg-emerald-950/80 text-emerald-300 ring-1 ring-emerald-700/70",
+    lightClass: "bg-emerald-100 text-emerald-800 ring-1 ring-emerald-300",
     dotClass: "bg-emerald-400",
+  },
+  stopped: {
+    label: "Stopped",
+    darkClass: "bg-sky-950/80 text-sky-300 ring-1 ring-sky-700/70",
+    lightClass: "bg-sky-100 text-sky-800 ring-1 ring-sky-300",
+    dotClass: "bg-sky-400",
   },
   delayed: {
     label: "Delayed",
-    badgeClass: "bg-amber-950/80 text-amber-300 ring-1 ring-amber-700/70",
+    darkClass: "bg-amber-950/80 text-amber-300 ring-1 ring-amber-700/70",
+    lightClass: "bg-amber-100 text-amber-800 ring-1 ring-amber-300",
     dotClass: "bg-amber-400",
   },
   offline: {
     label: "Offline",
-    badgeClass: "bg-rose-950/80 text-rose-300 ring-1 ring-rose-700/70",
+    darkClass: "bg-rose-950/80 text-rose-300 ring-1 ring-rose-700/70",
+    lightClass: "bg-rose-100 text-rose-800 ring-1 ring-rose-300",
     dotClass: "bg-rose-400",
   },
 };
 
 const CONNECTION_BADGE: Record<
   ConnectionState,
-  { label: string; className: string }
+  { label: string; darkClass: string; lightClass: string }
 > = {
   connected: {
     label: "Live",
-    className: "bg-emerald-950 text-emerald-300 ring-1 ring-emerald-700/70",
+    darkClass: "bg-emerald-950 text-emerald-300 ring-1 ring-emerald-700/70",
+    lightClass: "bg-emerald-100 text-emerald-800 ring-1 ring-emerald-300",
   },
   connecting: {
     label: "Connecting",
-    className: "bg-amber-950 text-amber-300 ring-1 ring-amber-700/70",
+    darkClass: "bg-amber-950 text-amber-300 ring-1 ring-amber-700/70",
+    lightClass: "bg-amber-100 text-amber-800 ring-1 ring-amber-300",
   },
   disconnected: {
-    label: "Disconnected",
-    className: "bg-rose-950 text-rose-300 ring-1 ring-rose-700/70",
+    label: "Offline",
+    darkClass: "bg-rose-950 text-rose-300 ring-1 ring-rose-700/70",
+    lightClass: "bg-rose-100 text-rose-800 ring-1 ring-rose-300",
   },
 };
 
+const NAV_ITEMS: Array<{
+  id: SidebarSection;
+  label: string;
+  icon: typeof Truck;
+}> = [
+  { id: "vehicles", label: "Vehicles", icon: Truck },
+  { id: "history", label: "Playback", icon: History },
+  { id: "reports", label: "Reports", icon: FileBarChart2 },
+  { id: "zones", label: "Zones", icon: MapPinned },
+  { id: "trips", label: "Trips", icon: Route },
+  { id: "operations", label: "Fuel & Maint", icon: Fuel },
+];
+
 export function FleetSidebar({
+  section,
+  onSectionChange,
   vehicles,
   selectedVehicleId,
   connectionState,
   loading,
   error,
+  isLight,
+  unreadAlertsCount = 0,
   onSelectVehicle,
   onRenameDevice,
   onRetryFetch,
+  dailyPanelContent,
+  historyContent,
+  reportsContent,
+  zonesContent,
+  tripsContent,
+  operationsContent,
+  settingsContent,
 }: FleetSidebarProps) {
   const [editingDeviceId, setEditingDeviceId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState("");
   const [saving, setSaving] = useState(false);
   const [renameError, setRenameError] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<DisplayVehicleStatus | "all">(
+    "all",
+  );
 
   const counts = vehicles.reduce(
     (acc, v) => {
-      acc[v.status] += 1;
+      acc[getDisplayVehicleStatus(v)] += 1;
       return acc;
     },
-    { online: 0, delayed: 0, offline: 0 },
+    { moving: 0, stopped: 0, delayed: 0, offline: 0 },
   );
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredVehicles = vehicles.filter((vehicle) => {
+    const displayStatus = getDisplayVehicleStatus(vehicle);
+    if (statusFilter !== "all" && displayStatus !== statusFilter) {
+      return false;
+    }
+    if (!normalizedQuery) {
+      return true;
+    }
+    return (
+      vehicle.vehicleNumber.toLowerCase().includes(normalizedQuery) ||
+      vehicle.vehicleName.toLowerCase().includes(normalizedQuery) ||
+      (vehicle.deviceName ?? "").toLowerCase().includes(normalizedQuery) ||
+      (vehicle.deviceId ?? "").toLowerCase().includes(normalizedQuery)
+    );
+  });
 
   const startEditing = (deviceId: string, currentName: string | null) => {
     setEditingDeviceId(deviceId);
@@ -116,225 +212,358 @@ export function FleetSidebar({
   const conn = CONNECTION_BADGE[connectionState];
 
   return (
-    <aside className="flex h-full w-96 shrink-0 flex-col border-r border-slate-800 bg-slate-900 text-slate-100">
-      <div className="border-b border-slate-800 p-4">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h1 className="text-base font-semibold tracking-tight text-white">
-              Fleet &amp; Controllers
-            </h1>
-            <p className="text-xs text-slate-400">Live 2G GPS Telemetry</p>
-          </div>
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${conn.className}`}
-          >
-            <Radio className="h-3 w-3" />
-            {conn.label}
-          </span>
-        </div>
-
-        <div className="mt-3 grid grid-cols-4 gap-2 text-center">
-          <div className="rounded-lg bg-slate-800/70 px-2 py-1.5">
-            <div className="text-sm font-semibold text-white">
-              {vehicles.length}
-            </div>
-            <div className="text-[11px] text-slate-400">Total</div>
-          </div>
-          <div className="rounded-lg bg-emerald-950/40 px-2 py-1.5 ring-1 ring-emerald-800/40">
-            <div className="text-sm font-semibold text-emerald-300">
-              {counts.online}
-            </div>
-            <div className="text-[11px] text-emerald-400/80">Online</div>
-          </div>
-          <div className="rounded-lg bg-amber-950/40 px-2 py-1.5 ring-1 ring-amber-800/40">
-            <div className="text-sm font-semibold text-amber-300">
-              {counts.delayed}
-            </div>
-            <div className="text-[11px] text-amber-400/80">Delayed</div>
-          </div>
-          <div className="rounded-lg bg-rose-950/40 px-2 py-1.5 ring-1 ring-rose-800/40">
-            <div className="text-sm font-semibold text-rose-300">
-              {counts.offline}
-            </div>
-            <div className="text-[11px] text-rose-400/80">Offline</div>
-          </div>
-        </div>
-      </div>
-
-      {error ? (
-        <div className="flex items-center justify-between gap-2 border-b border-rose-900/60 bg-rose-950/60 px-4 py-2.5 text-xs text-rose-200">
-          <span>{error}</span>
-          <button
-            type="button"
-            onClick={onRetryFetch}
-            className="inline-flex items-center gap-1 rounded bg-rose-900 px-2 py-1 text-[11px] font-medium text-white hover:bg-rose-800"
-          >
-            <RefreshCw className="h-3 w-3" />
-            Retry
-          </button>
-        </div>
-      ) : null}
-
-      <div className="flex-1 space-y-2 overflow-y-auto p-3">
-        {loading && vehicles.length === 0 ? (
-          <div className="py-12 text-center text-sm text-slate-400">
-            Loading fleet telemetry...
-          </div>
-        ) : vehicles.length === 0 ? (
-          <div className="py-12 text-center text-sm text-slate-400">
-            No vehicles found.
-          </div>
-        ) : (
-          vehicles.map((vehicle) => {
-            const statusStyle = STATUS_BADGE[vehicle.status];
-            const isSelected = vehicle.vehicleId === selectedVehicleId;
-            const isEditing =
-              vehicle.deviceId !== null &&
-              editingDeviceId === vehicle.deviceId;
-            const hasFix = hasValidCoordinates(vehicle);
-
+    <div className="flex h-full shrink-0">
+      {/* Column 1: Multi-section Navigation Rail */}
+      <nav
+        aria-label="Workspace sections"
+        className="flex h-full w-16 shrink-0 flex-col items-center justify-between border-r border-[var(--fleet-border)] bg-[var(--fleet-bg)] py-2.5 text-[var(--fleet-text)]"
+      >
+        <div className="flex w-full flex-col items-center gap-1.5 px-1.5">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = section === item.id;
+            const showAlertBadge = item.id === "zones" && unreadAlertsCount > 0;
             return (
-              <div
-                key={vehicle.vehicleId}
-                role="button"
-                tabIndex={0}
-                onClick={() => onSelectVehicle(vehicle.vehicleId)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    onSelectVehicle(vehicle.vehicleId);
-                  }
-                }}
-                className={`cursor-pointer rounded-xl border p-3 transition ${
-                  isSelected
-                    ? "border-sky-500/70 bg-slate-800/90 ring-1 ring-sky-500/30"
-                    : "border-slate-800 bg-slate-900/70 hover:border-slate-700 hover:bg-slate-800/60"
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSectionChange(item.id)}
+                aria-current={active ? "page" : undefined}
+                className={`relative flex w-full flex-col items-center gap-1 rounded-xl px-1 py-2 text-center text-[10px] leading-tight font-medium transition ${
+                  active
+                    ? "bg-[var(--fleet-accent)] text-white shadow-sm"
+                    : "text-[var(--fleet-text-muted)] hover:bg-[var(--fleet-surface-alt)] hover:text-[var(--fleet-text)]"
                 }`}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-semibold text-white">
-                      {vehicle.vehicleNumber}
-                    </div>
-                    {vehicle.vehicleName ? (
-                      <div className="truncate text-xs text-slate-400">
-                        {vehicle.vehicleName}
-                      </div>
-                    ) : null}
-                  </div>
-                  <span
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${statusStyle.badgeClass}`}
-                  >
-                    <span
-                      className={`h-1.5 w-1.5 rounded-full ${statusStyle.dotClass}`}
-                    />
-                    {statusStyle.label}
+                <Icon className="h-4 w-4 shrink-0" />
+                <span>{item.label}</span>
+                {showAlertBadge ? (
+                  <span className="absolute top-1 right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white">
+                    {unreadAlertsCount > 9 ? "9+" : unreadAlertsCount}
                   </span>
-                </div>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
 
-                <div className="mt-2.5 flex items-center justify-between text-xs text-slate-300">
-                  <span className="inline-flex items-center gap-1">
-                    <Gauge className="h-3.5 w-3.5 text-slate-400" />
-                    {vehicle.speed !== null
-                      ? `${Math.round(vehicle.speed)} km/h`
-                      : "-- km/h"}
-                  </span>
-                  {!hasFix ? (
-                    <span className="text-[11px] text-slate-500">
-                      No GPS fix
-                    </span>
-                  ) : null}
-                </div>
+        <div className="w-full px-1.5">
+          <button
+            type="button"
+            onClick={() => onSectionChange("settings")}
+            aria-current={section === "settings" ? "page" : undefined}
+            className={`flex w-full flex-col items-center gap-1 rounded-xl px-1 py-2 text-[10px] font-medium transition ${
+              section === "settings"
+                ? "bg-[var(--fleet-accent)] text-white shadow-sm"
+                : "text-[var(--fleet-text-muted)] hover:bg-[var(--fleet-surface-alt)] hover:text-[var(--fleet-text)]"
+            }`}
+          >
+            <Settings className="h-4 w-4" />
+            <span>Settings</span>
+          </button>
+        </div>
+      </nav>
 
-                <div
-                  className="mt-2 border-t border-slate-800/80 pt-2"
-                  onClick={(e) => e.stopPropagation()}
-                  onKeyDown={(e) => e.stopPropagation()}
+      {/* Column 2: Active Module Column */}
+      <aside
+        className={`flex h-full shrink-0 flex-col border-r border-[var(--fleet-border)] bg-[var(--fleet-surface)] text-[var(--fleet-text)] ${
+          section === "reports" ||
+          section === "zones" ||
+          section === "trips" ||
+          section === "operations"
+            ? "w-[430px]"
+            : "w-80"
+        }`}
+      >
+        {section === "history" ? (
+          <div className="flex min-h-0 flex-1 flex-col">{historyContent}</div>
+        ) : section === "reports" ? (
+          <div className="flex min-h-0 flex-1 flex-col">{reportsContent}</div>
+        ) : section === "zones" ? (
+          <div className="flex min-h-0 flex-1 flex-col">{zonesContent}</div>
+        ) : section === "trips" ? (
+          <div className="flex min-h-0 flex-1 flex-col">{tripsContent}</div>
+        ) : section === "operations" ? (
+          <div className="flex min-h-0 flex-1 flex-col">{operationsContent}</div>
+        ) : section === "settings" ? (
+          <div className="flex min-h-0 flex-1 flex-col">{settingsContent}</div>
+        ) : (
+          <>
+            <div className="border-b border-[var(--fleet-border)] p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h1 className="text-base font-semibold tracking-tight">
+                    Vehicles
+                  </h1>
+                  <p className="text-[11px] text-[var(--fleet-text-muted)]">
+                    Click a vehicle for daily trip report
+                  </p>
+                </div>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                    isLight ? conn.lightClass : conn.darkClass
+                  }`}
                 >
-                  {isEditing && vehicle.deviceId ? (
-                    <form
-                      onSubmit={(e) => void handleSave(e, vehicle.deviceId!)}
-                      className="space-y-1.5"
+                  <Radio className="h-3 w-3" />
+                  {conn.label}
+                </span>
+              </div>
+
+              <div className="mt-3 grid grid-cols-5 gap-1 text-center">
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter("all")}
+                  className={`rounded-lg px-1 py-1.5 transition ${
+                    statusFilter === "all"
+                      ? "bg-[var(--fleet-accent-soft)] ring-1 ring-[var(--fleet-accent)]"
+                      : "bg-[var(--fleet-surface-alt)] hover:opacity-90"
+                  }`}
+                >
+                  <div className="text-xs font-semibold">{vehicles.length}</div>
+                  <div className="text-[9px] text-[var(--fleet-text-muted)]">
+                    All
+                  </div>
+                </button>
+                {(
+                  [
+                    { key: "moving", label: "Move", color: "text-emerald-400" },
+                    { key: "stopped", label: "Stop", color: "text-sky-400" },
+                    { key: "delayed", label: "Delay", color: "text-amber-400" },
+                    { key: "offline", label: "Off", color: "text-rose-400" },
+                  ] as Array<{
+                    key: DisplayVehicleStatus;
+                    label: string;
+                    color: string;
+                  }>
+                ).map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() =>
+                      setStatusFilter((prev) =>
+                        prev === item.key ? "all" : item.key,
+                      )
+                    }
+                    className={`rounded-lg px-1 py-1.5 transition ${
+                      statusFilter === item.key
+                        ? "bg-[var(--fleet-accent-soft)] ring-1 ring-[var(--fleet-accent)]"
+                        : "bg-[var(--fleet-surface-alt)] hover:opacity-90"
+                    }`}
+                  >
+                    <div className={`text-xs font-semibold ${item.color}`}>
+                      {counts[item.key]}
+                    </div>
+                    <div className="text-[9px] text-[var(--fleet-text-muted)]">
+                      {item.label}
+                    </div>
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative mt-2.5">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--fleet-text-muted)]" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Filter name, plate, or device ID..."
+                  aria-label="Search vehicles"
+                  className="w-full rounded-lg border border-[var(--fleet-border)] bg-[var(--fleet-bg)] py-1.5 pr-2.5 pl-8 text-xs text-[var(--fleet-text)] placeholder:text-[var(--fleet-text-muted)] focus:border-[var(--fleet-accent)] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {error ? (
+              <div className="flex items-center justify-between gap-2 border-b border-rose-500/40 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-400">
+                <span className="truncate">{error}</span>
+                <button
+                  type="button"
+                  onClick={onRetryFetch}
+                  className="inline-flex shrink-0 items-center gap-1 rounded bg-rose-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-rose-500"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  Retry
+                </button>
+              </div>
+            ) : null}
+
+            <div className="flex-1 space-y-2 overflow-y-auto p-3">
+              {loading && vehicles.length === 0 ? (
+                <div className="py-12 text-center text-xs text-[var(--fleet-text-muted)]">
+                  Loading fleet telemetry...
+                </div>
+              ) : filteredVehicles.length === 0 ? (
+                <div className="py-12 text-center text-xs text-[var(--fleet-text-muted)]">
+                  No matching vehicles found.
+                </div>
+              ) : (
+                filteredVehicles.map((vehicle) => {
+                  const displayStatus = getDisplayVehicleStatus(vehicle);
+                  const statusStyle = DISPLAY_BADGE[displayStatus];
+                  const isSelected = vehicle.vehicleId === selectedVehicleId;
+                  const isEditing =
+                    vehicle.deviceId !== null &&
+                    editingDeviceId === vehicle.deviceId;
+                  const hasFix = hasValidCoordinates(vehicle);
+                  const { primary, secondary } = getVehicleDisplayLabel(vehicle);
+
+                  return (
+                    <div
+                      key={vehicle.vehicleId}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => onSelectVehicle(vehicle.vehicleId)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          onSelectVehicle(vehicle.vehicleId);
+                        }
+                      }}
+                      className={`cursor-pointer rounded-xl border p-2.5 transition ${
+                        isSelected
+                          ? "border-[var(--fleet-accent)] bg-[var(--fleet-accent-soft)] ring-1 ring-[var(--fleet-accent-ring)]"
+                          : "border-[var(--fleet-border)] bg-[var(--fleet-bg)] hover:bg-[var(--fleet-surface-alt)]"
+                      }`}
                     >
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="text"
-                          value={draftName}
-                          onChange={(e) => setDraftName(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Escape") {
-                              cancelEditing();
-                            }
-                          }}
-                          disabled={saving}
-                          autoFocus
-                          aria-label="Controller name"
-                          className="min-w-0 flex-1 rounded-md border border-slate-600 bg-slate-950 px-2 py-1 text-xs text-white focus:border-sky-500 focus:outline-none"
-                        />
-                        <button
-                          type="submit"
-                          disabled={saving}
-                          title="Save controller name"
-                          className="inline-flex items-center gap-1 rounded-md bg-sky-600 px-2 py-1 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-semibold">
+                            {primary}
+                          </div>
+                          {secondary ? (
+                            <div className="truncate text-[11px] text-[var(--fleet-text-muted)]">
+                              {secondary}
+                            </div>
+                          ) : null}
+                        </div>
+                        <span
+                          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            isLight
+                              ? statusStyle.lightClass
+                              : statusStyle.darkClass
+                          }`}
                         >
-                          <Check className="h-3.5 w-3.5" />
-                          Save
-                        </button>
-                        <button
-                          type="button"
-                          onClick={cancelEditing}
-                          disabled={saving}
-                          title="Cancel"
-                          className="inline-flex items-center rounded-md border border-slate-700 bg-slate-800 p-1 text-slate-300 hover:bg-slate-700 disabled:opacity-50"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${statusStyle.dotClass}`}
+                          />
+                          {statusStyle.label}
+                        </span>
                       </div>
-                      {renameError ? (
-                        <p className="text-[11px] text-rose-400">
-                          {renameError}
-                        </p>
-                      ) : null}
-                    </form>
-                  ) : (
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-1.5 text-xs text-slate-400">
-                        <Cpu className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-                        {vehicle.deviceId ? (
-                          <span className="truncate">
-                            <span className="text-slate-200">
-                              {vehicle.deviceName ?? "Unnamed"}
-                            </span>{" "}
-                            <span className="text-slate-500">
-                              ({vehicle.deviceId})
-                            </span>
+
+                      <div className="mt-2 flex items-center justify-between text-xs">
+                        <span className="inline-flex items-center gap-1 text-[var(--fleet-text-muted)]">
+                          <Gauge className="h-3.5 w-3.5" />
+                          <span className="font-medium text-[var(--fleet-text)]">
+                            {vehicle.speed !== null
+                              ? `${Math.round(vehicle.speed)} km/h`
+                              : "-- km/h"}
                           </span>
+                        </span>
+                        {!hasFix ? (
+                          <span className="text-[10px] text-[var(--fleet-text-muted)]">
+                            No GPS fix
+                          </span>
+                        ) : null}
+                      </div>
+
+                      <div
+                        className="mt-2 border-t border-[var(--fleet-border)] pt-2"
+                        onClick={(e) => e.stopPropagation()}
+                        onKeyDown={(e) => e.stopPropagation()}
+                      >
+                        {isEditing && vehicle.deviceId ? (
+                          <form
+                            onSubmit={(e) =>
+                              void handleSave(e, vehicle.deviceId!)
+                            }
+                            className="space-y-1.5"
+                          >
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={draftName}
+                                onChange={(e) => setDraftName(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Escape") {
+                                    cancelEditing();
+                                  }
+                                }}
+                                disabled={saving}
+                                autoFocus
+                                aria-label="Controller name"
+                                className="min-w-0 flex-1 rounded-md border border-[var(--fleet-border)] bg-[var(--fleet-surface)] px-2 py-1 text-xs text-[var(--fleet-text)] focus:border-[var(--fleet-accent)] focus:outline-none"
+                              />
+                              <button
+                                type="submit"
+                                disabled={saving}
+                                title="Save controller name"
+                                className="inline-flex items-center gap-1 rounded-md bg-[var(--fleet-accent)] px-2 py-1 text-xs font-medium text-white hover:bg-[var(--fleet-accent-hover)] disabled:opacity-50"
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                onClick={cancelEditing}
+                                disabled={saving}
+                                title="Cancel"
+                                className="inline-flex items-center rounded-md border border-[var(--fleet-border)] bg-[var(--fleet-surface-alt)] p-1 text-[var(--fleet-text-muted)] hover:text-[var(--fleet-text)] disabled:opacity-50"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                            {renameError ? (
+                              <p className="text-[11px] text-rose-400">
+                                {renameError}
+                              </p>
+                            ) : null}
+                          </form>
                         ) : (
-                          <span className="italic text-slate-500">
-                            No controller assigned
-                          </span>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-[var(--fleet-text-muted)]">
+                              <Cpu className="h-3 w-3 shrink-0" />
+                              {vehicle.deviceId ? (
+                                <span className="truncate">
+                                  <span className="text-[var(--fleet-text)]">
+                                    {vehicle.deviceName ?? "Unnamed"}
+                                  </span>{" "}
+                                  <span>({vehicle.deviceId})</span>
+                                </span>
+                              ) : (
+                                <span className="italic">
+                                  No controller assigned
+                                </span>
+                              )}
+                            </div>
+                            {vehicle.deviceId ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  startEditing(
+                                    vehicle.deviceId!,
+                                    vehicle.deviceName,
+                                  )
+                                }
+                                className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--fleet-accent)] hover:bg-[var(--fleet-accent-soft)]"
+                              >
+                                <Pencil className="h-3 w-3" />
+                                Edit
+                              </button>
+                            ) : null}
+                          </div>
                         )}
                       </div>
-                      {vehicle.deviceId ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            startEditing(vehicle.deviceId!, vehicle.deviceName)
-                          }
-                          className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-sky-400 hover:bg-slate-800 hover:text-sky-300"
-                        >
-                          <Pencil className="h-3 w-3" />
-                          Edit
-                        </button>
-                      ) : null}
                     </div>
-                  )}
-                </div>
-              </div>
-            );
-          })
+                  );
+                })
+              )}
+            </div>
+          </>
         )}
-      </div>
-    </aside>
+      </aside>
+
+      {/* Column 3: Contextual Vehicle Daily Report Panel */}
+      {section === "vehicles" && dailyPanelContent ? dailyPanelContent : null}
+    </div>
   );
 }

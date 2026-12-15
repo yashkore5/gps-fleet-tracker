@@ -1,17 +1,38 @@
 import axios from "axios";
 import { io, type Socket } from "socket.io-client";
 import type {
+  AlertItem,
+  AlertsResponse,
+  CreateFuelLogPayload,
+  CreateMaintenanceLogPayload,
+  CreateTripPayload,
   DeviceSummary,
+  FetchVehicleHistoryOptions,
+  FleetDailyReportResponse,
+  FuelLog,
+  FuelLogsResponse,
+  Geofence,
   LiveVehicle,
   LocationUpdatePayload,
+  MaintenanceLog,
+  SaveGeofencePayload,
+  ScheduledTrip,
+  UpdateMaintenanceLogPayload,
+  UpdateTripPayload,
+  VehicleHistoryResponse,
 } from "../types/tracking";
 
 export const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || "http://localhost:3000";
+  import.meta.env.VITE_API_URL ||
+  import.meta.env.VITE_API_BASE_URL ||
+  "http://localhost:3000";
+
+export const SOCKET_URL =
+  import.meta.env.VITE_SOCKET_URL || API_BASE_URL;
 
 const api = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 8000,
+  timeout: 12000,
 });
 
 interface LiveTrackingResponse {
@@ -38,14 +59,204 @@ export async function renameDevice(
   return res.data.device;
 }
 
+export async function fetchVehicleHistory(
+  vehicleId: string,
+  options: FetchVehicleHistoryOptions = {},
+): Promise<VehicleHistoryResponse> {
+  const params: Record<string, string | number> = {};
+  if (options.from !== undefined && options.to !== undefined) {
+    params.from = options.from;
+    params.to = options.to;
+  } else if (options.date !== undefined) {
+    params.date = options.date;
+  }
+  if (options.minStopSec !== undefined) {
+    params.minStopSec = options.minStopSec;
+  }
+  if (options.minTripBreakSec !== undefined) {
+    params.minTripBreakSec = options.minTripBreakSec;
+  }
+  if (options.maxPoints !== undefined) {
+    params.maxPoints = options.maxPoints;
+  }
+
+  const res = await api.get<VehicleHistoryResponse>(
+    `/api/tracking/${encodeURIComponent(vehicleId)}/history`,
+    { params },
+  );
+  return res.data;
+}
+
+export async function fetchFleetDailyReport(options: {
+  date?: string;
+  minStopSec?: number;
+  minTripBreakSec?: number;
+} = {}): Promise<FleetDailyReportResponse> {
+  const params: Record<string, string | number> = {};
+  if (options.date !== undefined) params.date = options.date;
+  if (options.minStopSec !== undefined) params.minStopSec = options.minStopSec;
+  if (options.minTripBreakSec !== undefined) {
+    params.minTripBreakSec = options.minTripBreakSec;
+  }
+
+  const res = await api.get<FleetDailyReportResponse>("/api/reports/daily", {
+    params,
+  });
+  return res.data;
+}
+
+export async function fetchGeofences(): Promise<{
+  geofences: Geofence[];
+  totalVehicles: number;
+}> {
+  const res = await api.get<{ geofences: Geofence[]; totalVehicles: number }>(
+    "/api/geofences",
+  );
+  return res.data;
+}
+
+export async function createGeofence(
+  payload: SaveGeofencePayload,
+): Promise<Geofence> {
+  const res = await api.post<{ geofence: Geofence }>("/api/geofences", payload);
+  return res.data.geofence;
+}
+
+export async function updateGeofence(
+  id: string,
+  payload: Partial<SaveGeofencePayload>,
+): Promise<Geofence> {
+  const res = await api.patch<{ geofence: Geofence }>(
+    `/api/geofences/${encodeURIComponent(id)}`,
+    payload,
+  );
+  return res.data.geofence;
+}
+
+export async function deleteGeofence(id: string): Promise<void> {
+  await api.delete(`/api/geofences/${encodeURIComponent(id)}`);
+}
+
+export async function fetchAlerts(options: {
+  unreadOnly?: boolean;
+  vehicleId?: string;
+  limit?: number;
+} = {}): Promise<AlertsResponse> {
+  const params: Record<string, string | number> = {};
+  if (options.unreadOnly) params.unreadOnly = "true";
+  if (options.vehicleId) params.vehicleId = options.vehicleId;
+  if (options.limit !== undefined) params.limit = options.limit;
+
+  const res = await api.get<AlertsResponse>("/api/alerts", { params });
+  return res.data;
+}
+
+export async function markAlertRead(id: string): Promise<void> {
+  await api.patch(`/api/alerts/${encodeURIComponent(id)}/read`);
+}
+
+export async function markAllAlertsRead(vehicleId?: string): Promise<void> {
+  const params = vehicleId ? { vehicleId } : undefined;
+  await api.patch("/api/alerts/read-all", null, { params });
+}
+
+export async function fetchTrips(options: {
+  status?: string;
+  vehicleId?: string;
+} = {}): Promise<ScheduledTrip[]> {
+  const params: Record<string, string> = {};
+  if (options.status) params.status = options.status;
+  if (options.vehicleId) params.vehicleId = options.vehicleId;
+
+  const res = await api.get<{ trips: ScheduledTrip[] }>("/api/trips", { params });
+  return res.data.trips;
+}
+
+export async function createTrip(
+  payload: CreateTripPayload,
+): Promise<ScheduledTrip> {
+  const res = await api.post<{ trip: ScheduledTrip }>("/api/trips", payload);
+  return res.data.trip;
+}
+
+export async function updateTrip(
+  id: string,
+  payload: UpdateTripPayload,
+): Promise<ScheduledTrip> {
+  const res = await api.patch<{ trip: ScheduledTrip }>(
+    `/api/trips/${encodeURIComponent(id)}`,
+    payload,
+  );
+  return res.data.trip;
+}
+
+export async function deleteTrip(id: string): Promise<void> {
+  await api.delete(`/api/trips/${encodeURIComponent(id)}`);
+}
+
+export async function fetchFuelLogs(
+  vehicleId?: string,
+): Promise<FuelLogsResponse> {
+  const params = vehicleId ? { vehicleId } : undefined;
+  const res = await api.get<FuelLogsResponse>("/api/fuel", { params });
+  return res.data;
+}
+
+export async function createFuelLog(
+  payload: CreateFuelLogPayload,
+): Promise<FuelLog> {
+  const res = await api.post<{ log: FuelLog }>("/api/fuel", payload);
+  return res.data.log;
+}
+
+export async function deleteFuelLog(id: string): Promise<void> {
+  await api.delete(`/api/fuel/${encodeURIComponent(id)}`);
+}
+
+export async function fetchMaintenanceLogs(
+  vehicleId?: string,
+): Promise<MaintenanceLog[]> {
+  const params = vehicleId ? { vehicleId } : undefined;
+  const res = await api.get<{ logs: MaintenanceLog[] }>("/api/maintenance", {
+    params,
+  });
+  return res.data.logs;
+}
+
+export async function createMaintenanceLog(
+  payload: CreateMaintenanceLogPayload,
+): Promise<MaintenanceLog> {
+  const res = await api.post<{ log: MaintenanceLog }>(
+    "/api/maintenance",
+    payload,
+  );
+  return res.data.log;
+}
+
+export async function updateMaintenanceLog(
+  id: string,
+  payload: UpdateMaintenanceLogPayload,
+): Promise<MaintenanceLog> {
+  const res = await api.patch<{ log: MaintenanceLog }>(
+    `/api/maintenance/${encodeURIComponent(id)}`,
+    payload,
+  );
+  return res.data.log;
+}
+
+export async function deleteMaintenanceLog(id: string): Promise<void> {
+  await api.delete(`/api/maintenance/${encodeURIComponent(id)}`);
+}
+
 export interface ServerToClientEvents {
   "location:update": (payload: LocationUpdatePayload) => void;
+  "alert:new": (payload: AlertItem) => void;
 }
 
 export type TrackingSocket = Socket<ServerToClientEvents>;
 
 export function createTrackingSocket(): TrackingSocket {
-  return io(API_BASE_URL, {
+  return io(SOCKET_URL, {
     transports: ["websocket", "polling"],
     withCredentials: true,
   });
