@@ -3,9 +3,13 @@ import { io, type Socket } from "socket.io-client";
 import type {
   AlertItem,
   AlertsResponse,
+  BulkFuelResult,
+  BulkMaintResult,
+  CreateDevicePayload,
   CreateFuelLogPayload,
   CreateMaintenanceLogPayload,
   CreateTripPayload,
+  CreateVehiclePayload,
   DeviceSummary,
   FetchVehicleHistoryOptions,
   FleetDailyReportResponse,
@@ -15,10 +19,16 @@ import type {
   LiveVehicle,
   LocationUpdatePayload,
   MaintenanceLog,
+  ManagedVehicle,
+  MultiPeriodAnalyticsResponse,
+  ReportPeriodMode,
   SaveGeofencePayload,
   ScheduledTrip,
+  TimeFormat,
+  UpdateDevicePayload,
   UpdateMaintenanceLogPayload,
   UpdateTripPayload,
+  UpdateVehiclePayload,
   VehicleHistoryResponse,
 } from "../types/tracking";
 
@@ -41,6 +51,65 @@ interface LiveTrackingResponse {
 
 interface RenameDeviceResponse {
   device: DeviceSummary;
+}
+
+export async function fetchVehicles(): Promise<ManagedVehicle[]> {
+  const res = await api.get<{ vehicles: ManagedVehicle[] }>("/api/vehicles");
+  return res.data.vehicles;
+}
+
+export async function createVehicle(
+  payload: CreateVehiclePayload,
+): Promise<ManagedVehicle> {
+  const res = await api.post<{ vehicle: ManagedVehicle }>("/api/vehicles", payload);
+  return res.data.vehicle;
+}
+
+export async function updateVehicle(
+  id: string,
+  payload: UpdateVehiclePayload,
+): Promise<ManagedVehicle> {
+  const res = await api.patch<{ vehicle: ManagedVehicle }>(
+    `/api/vehicles/${encodeURIComponent(id)}`,
+    payload,
+  );
+  return res.data.vehicle;
+}
+
+export async function deleteVehicle(
+  id: string,
+  deleteHistory: boolean = false,
+): Promise<void> {
+  await api.delete(`/api/vehicles/${encodeURIComponent(id)}`, {
+    params: deleteHistory ? { deleteHistory: "true" } : undefined,
+  });
+}
+
+export async function fetchDevices(): Promise<DeviceSummary[]> {
+  const res = await api.get<{ devices: DeviceSummary[] }>("/api/devices");
+  return res.data.devices;
+}
+
+export async function createDevice(
+  payload: CreateDevicePayload,
+): Promise<DeviceSummary> {
+  const res = await api.post<{ device: DeviceSummary }>("/api/devices", payload);
+  return res.data.device;
+}
+
+export async function updateDevice(
+  deviceId: string,
+  payload: UpdateDevicePayload,
+): Promise<DeviceSummary> {
+  const res = await api.patch<{ device: DeviceSummary }>(
+    `/api/devices/${encodeURIComponent(deviceId)}`,
+    payload,
+  );
+  return res.data.device;
+}
+
+export async function deleteDevice(deviceId: string): Promise<void> {
+  await api.delete(`/api/devices/${encodeURIComponent(deviceId)}`);
 }
 
 export async function fetchLiveFleet(): Promise<LiveVehicle[]> {
@@ -103,6 +172,46 @@ export async function fetchFleetDailyReport(options: {
     params,
   });
   return res.data;
+}
+
+export async function fetchMultiPeriodAnalytics(options: {
+  mode: ReportPeriodMode;
+  date?: string;
+  from?: string;
+  to?: string;
+  year?: string;
+  vehicleIds?: string[];
+  minStopSec?: number;
+  minTripBreakSec?: number;
+}): Promise<MultiPeriodAnalyticsResponse> {
+  const params: Record<string, string | number> = { mode: options.mode };
+  if (options.date !== undefined) params.date = options.date;
+  if (options.from !== undefined) params.from = options.from;
+  if (options.to !== undefined) params.to = options.to;
+  if (options.year !== undefined) params.year = options.year;
+  if (options.vehicleIds && options.vehicleIds.length > 0) {
+    params.vehicleIds = options.vehicleIds.join(",");
+  }
+  if (options.minStopSec !== undefined) params.minStopSec = options.minStopSec;
+  if (options.minTripBreakSec !== undefined) {
+    params.minTripBreakSec = options.minTripBreakSec;
+  }
+
+  const res = await api.get<MultiPeriodAnalyticsResponse>(
+    "/api/reports/analytics",
+    { params, timeout: 60000 },
+  );
+  return res.data;
+}
+
+export function getRawGpsExportUrl(
+  vehicleId: string,
+  from: string,
+  to: string,
+  timeFormat: TimeFormat,
+): string {
+  const params = new URLSearchParams({ from, to, timeFormat });
+  return `${API_BASE_URL}/api/tracking/${encodeURIComponent(vehicleId)}/export?${params.toString()}`;
 }
 
 export async function fetchGeofences(): Promise<{
@@ -213,6 +322,34 @@ export async function deleteFuelLog(id: string): Promise<void> {
   await api.delete(`/api/fuel/${encodeURIComponent(id)}`);
 }
 
+export function getFuelTemplateUrl(format: "xlsx" | "csv"): string {
+  return `${API_BASE_URL}/api/fuel/template?format=${format}`;
+}
+
+export async function parseFuelBulkFile(
+  fileName: string,
+  fileBase64: string,
+): Promise<BulkFuelResult> {
+  const res = await api.post<BulkFuelResult>(
+    "/api/fuel/bulk/parse",
+    { fileName, fileBase64 },
+    { timeout: 30000 },
+  );
+  return res.data;
+}
+
+export async function submitFuelBulk(
+  rows: Array<Record<string, unknown>>,
+  dryRun: boolean,
+): Promise<BulkFuelResult> {
+  const res = await api.post<BulkFuelResult>(
+    "/api/fuel/bulk",
+    { dryRun, rows },
+    { timeout: 30000 },
+  );
+  return res.data;
+}
+
 export async function fetchMaintenanceLogs(
   vehicleId?: string,
 ): Promise<MaintenanceLog[]> {
@@ -246,6 +383,34 @@ export async function updateMaintenanceLog(
 
 export async function deleteMaintenanceLog(id: string): Promise<void> {
   await api.delete(`/api/maintenance/${encodeURIComponent(id)}`);
+}
+
+export function getMaintenanceTemplateUrl(format: "xlsx" | "csv"): string {
+  return `${API_BASE_URL}/api/maintenance/template?format=${format}`;
+}
+
+export async function parseMaintenanceBulkFile(
+  fileName: string,
+  fileBase64: string,
+): Promise<BulkMaintResult> {
+  const res = await api.post<BulkMaintResult>(
+    "/api/maintenance/bulk/parse",
+    { fileName, fileBase64 },
+    { timeout: 30000 },
+  );
+  return res.data;
+}
+
+export async function submitMaintenanceBulk(
+  rows: Array<Record<string, unknown>>,
+  dryRun: boolean,
+): Promise<BulkMaintResult> {
+  const res = await api.post<BulkMaintResult>(
+    "/api/maintenance/bulk",
+    { dryRun, rows },
+    { timeout: 30000 },
+  );
+  return res.data;
 }
 
 export interface ServerToClientEvents {

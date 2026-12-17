@@ -9,6 +9,7 @@ import maintenanceRouter from "./routes/maintenance.routes";
 import reportsRouter from "./routes/reports.routes";
 import trackingRouter from "./routes/tracking.routes";
 import tripsRouter from "./routes/trips.routes";
+import vehiclesRouter from "./routes/vehicles.routes";
 
 const app = express();
 
@@ -18,9 +19,10 @@ app.use(
     credentials: true,
   }),
 );
-app.use(express.json());
+app.use(express.json({ limit: "10mb" }));
 
 app.use("/api", healthRouter);
+app.use("/api/vehicles", vehiclesRouter);
 app.use("/api/devices", devicesRouter);
 app.use("/api/tracking", trackingRouter);
 app.use("/api/reports", reportsRouter);

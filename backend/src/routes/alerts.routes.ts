@@ -80,7 +80,7 @@ alertsRouter.get(
 
         return {
           id: doc._id.toString(),
-          vehicleId: vehicle?._id ? vehicle._id.toString() : String(doc.vehicleId),
+          vehicleId: vehicle?._id ? vehicle._id.toString() : doc.vehicleId ? String(doc.vehicleId) : "",
           vehicleNumber: vehicle?.vehicleNumber ?? null,
           vehicleName: vehicle?.vehicleName ?? null,
           geofenceId: fence?._id ? fence._id.toString() : doc.geofenceId ? String(doc.geofenceId) : null,

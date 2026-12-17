@@ -7,7 +7,8 @@ import {
   Route,
   Search,
 } from "lucide-react";
-import type { FormEvent } from "react";
+import { useState, type FormEvent } from "react";
+import { getRawGpsExportUrl } from "../api/tracking";
 import {
   exportVehicleHistoryCsv,
   formatDuration,
@@ -62,6 +63,9 @@ export function HistoryPanel({
 }: HistoryPanelProps) {
   const todayIst = getIstDateString(0);
   const yesterdayIst = getIstDateString(-1);
+  const [exportFrom, setExportFrom] = useState(() => getIstDateString(-6));
+  const [exportTo, setExportTo] = useState(() => getIstDateString(0));
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -73,6 +77,27 @@ export function HistoryPanel({
       return;
     }
     exportVehicleHistoryCsv(history, date, timeFormat);
+  };
+
+  const handleRawGpsExport = () => {
+    if (!selectedVehicleId || !exportFrom || !exportTo) return;
+    if (exportFrom > exportTo) {
+      setExportError("Export 'From' date must be earlier than or equal to 'To' date.");
+      return;
+    }
+    setExportError(null);
+    const url = getRawGpsExportUrl(
+      selectedVehicleId,
+      exportFrom,
+      exportTo,
+      timeFormat,
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
   };
 
   const validPointsCount = history
@@ -207,6 +232,56 @@ export function HistoryPanel({
           )}
           {loading ? "Loading Trip..." : "Load Trip"}
         </button>
+
+        <div className="space-y-2 border-t border-[var(--fleet-border)] pt-3">
+          <div className="text-[11px] font-semibold text-[var(--fleet-text-muted)]">
+            Long-Period Raw GPS Logs (CSV)
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label
+                htmlFor="raw-export-from"
+                className="mb-1 block text-[10px] text-[var(--fleet-text-muted)]"
+              >
+                From (IST)
+              </label>
+              <input
+                id="raw-export-from"
+                type="date"
+                value={exportFrom}
+                onChange={(e) => setExportFrom(e.target.value)}
+                className="w-full rounded-lg border border-[var(--fleet-border)] bg-[var(--fleet-bg)] px-2 py-1 text-xs focus:outline-none"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="raw-export-to"
+                className="mb-1 block text-[10px] text-[var(--fleet-text-muted)]"
+              >
+                To (IST)
+              </label>
+              <input
+                id="raw-export-to"
+                type="date"
+                value={exportTo}
+                onChange={(e) => setExportTo(e.target.value)}
+                className="w-full rounded-lg border border-[var(--fleet-border)] bg-[var(--fleet-bg)] px-2 py-1 text-xs focus:outline-none"
+              />
+            </div>
+          </div>
+          {exportError ? (
+            <p className="text-[11px] text-rose-400">{exportError}</p>
+          ) : null}
+          <button
+            type="button"
+            disabled={!selectedVehicleId || !exportFrom || !exportTo}
+            onClick={handleRawGpsExport}
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--fleet-border)] bg-[var(--fleet-surface-alt)] px-3 py-1.5 text-xs font-medium text-[var(--fleet-text)] transition hover:opacity-90 disabled:opacity-45"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Download Raw GPS Logs (CSV)
+          </button>
+        </div>
       </form>
 
       <div className="flex-1 space-y-4 overflow-y-auto p-4">

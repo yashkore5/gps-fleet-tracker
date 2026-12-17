@@ -5,6 +5,8 @@ import type {
   HistoryPoint,
   LiveVehicle,
   LocationUpdatePayload,
+  MultiPeriodAnalyticsResponse,
+  MultiPeriodVehicleReport,
   TimeFormat,
   VehicleHistoryResponse,
   VehicleStatus,
@@ -394,16 +396,17 @@ export function exportVehicleHistoryCsv(
   history: VehicleHistoryResponse,
   dateLabel: string,
   timeFormat: TimeFormat,
+  geofences: ReadonlyArray<Geofence> = [],
 ): void {
   const validPoints = history.points.filter((p) =>
     isValidCoordinate(p.latitude, p.longitude),
   );
-  if (validPoints.length === 0 && history.trips.length === 0) {
+  if (validPoints.length === 0 && history.trips.length === 0 && history.stops.length === 0) {
     return;
   }
 
   const lines: string[] = [
-    "Vehicle,Date (IST),Total Distance (km),Trips,Stops,Moving Time,Stopped Time,Max Speed (km/h)",
+    "Vehicle,Date (IST),Total Distance (km),Trips,Stops,Moving Time,Stopped Time,Max Speed (km/h),Avg Moving Speed (km/h)",
     [
       escapeCsvCell(history.vehicle.vehicleNumber),
       escapeCsvCell(dateLabel),
@@ -413,6 +416,7 @@ export function exportVehicleHistoryCsv(
       escapeCsvCell(formatDuration(history.summary.movingDurationSec)),
       escapeCsvCell(formatDuration(history.summary.stoppedDurationSec)),
       history.summary.maxSpeedKmh.toFixed(1),
+      history.summary.avgMovingSpeedKmh.toFixed(1),
     ].join(","),
     "",
   ];
@@ -439,17 +443,24 @@ export function exportVehicleHistoryCsv(
 
   if (history.stops.length > 0) {
     lines.push(
-      "Stop #,Arrival (IST),Departure (IST),Halt Duration,Latitude,Longitude",
-      ...history.stops.map((stop, idx) =>
-        [
+      "Stop #,Arrival (IST),Departure (IST),Halt Duration,Zone,Latitude,Longitude",
+      ...history.stops.map((stop, idx) => {
+        const zone =
+          stop.zoneName ??
+          (geofences.length > 0
+            ? findMatchingGeofenceName(stop.latitude, stop.longitude, geofences)
+            : null) ??
+          "--";
+        return [
           `P${idx + 1}`,
           escapeCsvCell(formatIst(stop.startTime, timeFormat)),
           escapeCsvCell(formatIst(stop.endTime, timeFormat)),
           escapeCsvCell(formatDuration(stop.durationSec)),
+          escapeCsvCell(zone),
           stop.latitude.toFixed(6),
           stop.longitude.toFixed(6),
-        ].join(","),
-      ),
+        ].join(",");
+      }),
       "",
     );
   }
@@ -468,21 +479,226 @@ export function exportVehicleHistoryCsv(
     );
   }
 
+  const safeVehicle = history.vehicle.vehicleNumber.replace(
+    /[^a-zA-Z0-9_-]/g,
+    "_",
+  );
+  downloadCsvLines(lines, `${safeVehicle}-${dateLabel}.csv`);
+}
+
+function downloadCsvLines(lines: string[], filename: string): void {
   const blob = new Blob([lines.join("\r\n")], {
     type: "text/csv;charset=utf-8;",
   });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
-  const safeVehicle = history.vehicle.vehicleNumber.replace(
-    /[^a-zA-Z0-9_-]/g,
-    "_",
-  );
   link.href = url;
-  link.download = `${safeVehicle}-${dateLabel}.csv`;
+  link.download = filename;
   document.body.appendChild(link);
   link.click();
   link.remove();
   URL.revokeObjectURL(url);
+}
+
+export function exportMultiPeriodAnalyticsCsv(
+  report: MultiPeriodAnalyticsResponse,
+  timeFormat: TimeFormat,
+  geofences: ReadonlyArray<Geofence> = [],
+): void {
+  const lines: string[] = [];
+
+  if (report.mode === "daily") {
+    lines.push(
+      "Fleet Daily Report (IST),Date,Total Vehicles,Active Vehicles,Total Distance (km),Total Trips,Total Stops,Moving Time,Stopped Time,Fuel (L),Fuel Cost (INR),Maint Cost (INR)",
+      [
+        "Fleet Summary",
+        escapeCsvCell(report.fromDate),
+        report.fleetSummary.totalVehicles,
+        report.fleetSummary.vehiclesWithActivity,
+        report.fleetSummary.totalDistanceKm.toFixed(2),
+        report.fleetSummary.totalTrips,
+        report.fleetSummary.totalStops,
+        escapeCsvCell(formatDuration(report.fleetSummary.totalMovingDurationSec)),
+        escapeCsvCell(formatDuration(report.fleetSummary.totalStoppedDurationSec)),
+        report.fleetSummary.totalFuelLiters.toFixed(2),
+        report.fleetSummary.totalFuelCost.toFixed(2),
+        report.fleetSummary.totalMaintenanceCost.toFixed(2),
+      ].join(","),
+      "",
+      "Vehicle #,Vehicle Name,Controller,Status,Distance (km),Trips,Stops,Max Speed (km/h),Avg Speed (km/h),Moving Time,Stopped Time,First Point (IST),Last Point (IST)",
+    );
+
+    for (const v of report.vehicles) {
+      lines.push(
+        [
+          escapeCsvCell(v.vehicleNumber),
+          escapeCsvCell(v.vehicleName),
+          escapeCsvCell(v.deviceName ?? v.deviceId ?? "Unassigned"),
+          escapeCsvCell(v.status),
+          v.totals.distanceKm.toFixed(2),
+          v.totals.trips,
+          v.totals.stops,
+          v.totals.maxSpeedKmh.toFixed(1),
+          v.totals.avgMovingSpeedKmh.toFixed(1),
+          escapeCsvCell(formatDuration(v.totals.movingDurationSec)),
+          escapeCsvCell(formatDuration(v.totals.stoppedDurationSec)),
+          escapeCsvCell(formatIst(v.summary?.startTime ?? null, timeFormat)),
+          escapeCsvCell(formatIst(v.summary?.endTime ?? null, timeFormat)),
+        ].join(","),
+      );
+    }
+
+    // Include trip and stop detail sections when inspecting 1 or a few vehicles
+    if (report.vehicles.length === 1) {
+      const v = report.vehicles[0];
+      if (v.trips && v.trips.length > 0) {
+        lines.push(
+          "",
+          "Trip #,Start (IST),End (IST),Distance (km),Avg Speed (km/h),Max Speed (km/h),Moving Time,Stopped Time,Stops",
+          ...v.trips.map((t) =>
+            [
+              t.tripNumber,
+              escapeCsvCell(formatIst(t.startTime, timeFormat)),
+              escapeCsvCell(formatIst(t.endTime, timeFormat)),
+              t.distanceKm.toFixed(2),
+              t.avgSpeedKmh.toFixed(1),
+              t.maxSpeedKmh.toFixed(1),
+              escapeCsvCell(formatDuration(t.movingDurationSec)),
+              escapeCsvCell(formatDuration(t.stoppedDurationSec)),
+              t.stops.length,
+            ].join(","),
+          ),
+        );
+      }
+      if (v.stops && v.stops.length > 0) {
+        lines.push(
+          "",
+          "Stop #,Arrival (IST),Departure (IST),Halt Duration,Zone,Latitude,Longitude",
+          ...v.stops.map((s, idx) => {
+            const zone =
+              s.zoneName ??
+              (geofences.length > 0
+                ? findMatchingGeofenceName(s.latitude, s.longitude, geofences)
+                : null) ??
+              "--";
+            return [
+              `P${idx + 1}`,
+              escapeCsvCell(formatIst(s.startTime, timeFormat)),
+              escapeCsvCell(formatIst(s.endTime, timeFormat)),
+              escapeCsvCell(formatDuration(s.durationSec)),
+              escapeCsvCell(zone),
+              s.latitude.toFixed(6),
+              s.longitude.toFixed(6),
+            ].join(",");
+          }),
+        );
+      }
+    }
+
+    downloadCsvLines(lines, `fleet-daily-report-${report.fromDate}.csv`);
+    return;
+  }
+
+  if (report.mode === "range") {
+    lines.push(
+      "Vehicle #,Vehicle Name,Date (IST),Distance (km),Trips,Stops,Moving Time,Stopped Time,Avg Speed (km/h),Max Speed (km/h),Fuel (L),Fuel Cost (INR),Maint Cost (INR)",
+    );
+    for (const v of report.vehicles) {
+      for (const d of v.dailyRows ?? []) {
+        lines.push(
+          [
+            escapeCsvCell(v.vehicleNumber),
+            escapeCsvCell(v.vehicleName),
+            escapeCsvCell(d.date),
+            d.distanceKm.toFixed(2),
+            d.trips,
+            d.stops,
+            escapeCsvCell(formatDuration(d.movingDurationSec)),
+            escapeCsvCell(formatDuration(d.stoppedDurationSec)),
+            d.avgMovingSpeedKmh.toFixed(1),
+            d.maxSpeedKmh.toFixed(1),
+            d.fuelLiters.toFixed(2),
+            d.fuelCost.toFixed(2),
+            d.maintenanceCost.toFixed(2),
+          ].join(","),
+        );
+      }
+    }
+    downloadCsvLines(
+      lines,
+      `fleet-range-report-${report.fromDate}-to-${report.toDate}.csv`,
+    );
+    return;
+  }
+
+  if (report.mode === "monthly") {
+    lines.push(
+      "Vehicle #,Vehicle Name,Month (IST),Distance (km),Active Days,Trips,Stops,Fuel (L),Fuel Cost (INR),Avg km/L,Maint Cost (INR),Service Count",
+    );
+    for (const v of report.vehicles) {
+      for (const m of v.monthlyRows ?? []) {
+        lines.push(
+          [
+            escapeCsvCell(v.vehicleNumber),
+            escapeCsvCell(v.vehicleName),
+            escapeCsvCell(m.month),
+            m.distanceKm.toFixed(2),
+            m.activeDays,
+            m.trips,
+            m.stops,
+            m.fuelLiters.toFixed(2),
+            m.fuelCost.toFixed(2),
+            m.avgKmPerLiter !== null ? m.avgKmPerLiter.toFixed(2) : "--",
+            m.maintenanceCost.toFixed(2),
+            m.maintenanceCount,
+          ].join(","),
+        );
+      }
+    }
+    downloadCsvLines(
+      lines,
+      `fleet-monthly-report-${report.fromDate.slice(0, 7)}-to-${report.toDate.slice(0, 7)}.csv`,
+    );
+    return;
+  }
+
+  // yearly
+  lines.push(
+    "Vehicle #,Vehicle Name,Year (IST),Distance (km),Active Days,Trips,Stops,Fuel (L),Fuel Cost (INR),Avg km/L,Maint Cost (INR),Service Count",
+  );
+  const yr = report.year ?? report.fromDate.slice(0, 4);
+  for (const v of report.vehicles) {
+    lines.push(
+      [
+        escapeCsvCell(v.vehicleNumber),
+        escapeCsvCell(v.vehicleName),
+        escapeCsvCell(yr),
+        v.totals.distanceKm.toFixed(2),
+        v.totals.activeDays,
+        v.totals.trips,
+        v.totals.stops,
+        v.totals.fuelLiters.toFixed(2),
+        v.totals.fuelCost.toFixed(2),
+        v.totals.avgKmPerLiter !== null ? v.totals.avgKmPerLiter.toFixed(2) : "--",
+        v.totals.maintenanceCost.toFixed(2),
+        v.totals.maintenanceCount,
+      ].join(","),
+    );
+  }
+  downloadCsvLines(lines, `fleet-yearly-report-${yr}.csv`);
+}
+
+export function exportSingleVehicleAnalyticsCsv(
+  vehicleReport: MultiPeriodVehicleReport,
+  report: MultiPeriodAnalyticsResponse,
+  timeFormat: TimeFormat,
+  geofences: ReadonlyArray<Geofence> = [],
+): void {
+  exportMultiPeriodAnalyticsCsv(
+    { ...report, vehicles: [vehicleReport] },
+    timeFormat,
+    geofences,
+  );
 }
 
 export function findMatchingGeofenceName(

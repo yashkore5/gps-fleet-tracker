@@ -94,6 +94,7 @@ export interface HistoryStop {
   startTime: string;
   endTime: string;
   durationSec: number;
+  zoneName?: string | null;
 }
 
 export interface HistoryTrip {
@@ -342,3 +343,191 @@ export interface CreateMaintenanceLogPayload {
 export type UpdateMaintenanceLogPayload = Partial<
   Omit<CreateMaintenanceLogPayload, "vehicleId">
 >;
+
+export type ManagedVehicleStatus = "active" | "inactive";
+
+export interface ManagedVehicle {
+  vehicleId: string;
+  vehicleNumber: string;
+  vehicleName: string;
+  vehicleType: string;
+  status: ManagedVehicleStatus;
+  device: {
+    deviceId: string;
+    deviceName: string;
+    status: VehicleStatus;
+    lastSeenAt: string | null;
+  } | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateVehiclePayload {
+  vehicleNumber: string;
+  vehicleName: string;
+  vehicleType: string;
+  status?: ManagedVehicleStatus;
+  deviceId?: string;
+  deviceName?: string;
+}
+
+export interface UpdateVehiclePayload {
+  vehicleNumber?: string;
+  vehicleName?: string;
+  vehicleType?: string;
+  status?: ManagedVehicleStatus;
+}
+
+export interface CreateDevicePayload {
+  deviceId: string;
+  deviceName: string;
+  vehicleId?: string | null;
+}
+
+export interface UpdateDevicePayload {
+  deviceName?: string;
+  vehicleId?: string | null;
+}
+
+export type ReportPeriodMode = "daily" | "range" | "monthly" | "yearly";
+
+export interface PeriodDailyRow {
+  date: string;
+  distanceKm: number;
+  trips: number;
+  stops: number;
+  movingDurationSec: number;
+  stoppedDurationSec: number;
+  avgMovingSpeedKmh: number;
+  maxSpeedKmh: number;
+  fuelLiters: number;
+  fuelCost: number;
+  maintenanceCost: number;
+  maintenanceCount: number;
+}
+
+export interface PeriodMonthlyRow {
+  month: string;
+  distanceKm: number;
+  activeDays: number;
+  trips: number;
+  stops: number;
+  movingDurationSec: number;
+  stoppedDurationSec: number;
+  avgMovingSpeedKmh: number;
+  maxSpeedKmh: number;
+  fuelLiters: number;
+  fuelCost: number;
+  avgKmPerLiter: number | null;
+  maintenanceCost: number;
+  maintenanceCount: number;
+}
+
+export interface PeriodVehicleSummaryTotals {
+  distanceKm: number;
+  activeDays: number;
+  trips: number;
+  stops: number;
+  movingDurationSec: number;
+  stoppedDurationSec: number;
+  avgMovingSpeedKmh: number;
+  maxSpeedKmh: number;
+  fuelLiters: number;
+  fuelCost: number;
+  avgKmPerLiter: number | null;
+  maintenanceCost: number;
+  maintenanceCount: number;
+}
+
+export interface MultiPeriodVehicleReport {
+  vehicleId: string;
+  vehicleNumber: string;
+  vehicleName: string;
+  deviceId: string | null;
+  deviceName: string | null;
+  status: VehicleStatus;
+  totals: PeriodVehicleSummaryTotals;
+  dailyRows?: PeriodDailyRow[];
+  monthlyRows?: PeriodMonthlyRow[];
+  summary?: HistorySummary;
+  trips?: HistoryTrip[];
+  stops?: HistoryStop[];
+}
+
+export interface MultiPeriodAnalyticsResponse {
+  mode: ReportPeriodMode;
+  fromDate: string;
+  toDate: string;
+  year?: string;
+  timezone: string;
+  fleetSummary: {
+    totalVehicles: number;
+    vehiclesWithActivity: number;
+    totalDistanceKm: number;
+    totalTrips: number;
+    totalStops: number;
+    totalMovingDurationSec: number;
+    totalStoppedDurationSec: number;
+    totalFuelLiters: number;
+    totalFuelCost: number;
+    avgKmPerLiter: number | null;
+    totalMaintenanceCost: number;
+    totalMaintenanceCount: number;
+  };
+  vehicles: MultiPeriodVehicleReport[];
+}
+
+export interface BulkFuelNormalizedRow {
+  vehicleNumber: string;
+  date: string;
+  time: string;
+  liters: number | null;
+  pricePerLiter: number | null;
+  totalCost: number | null;
+  odometerKm: number | null;
+  stationName: string;
+  notes: string;
+}
+
+export interface BulkFuelValidationRow {
+  rowIndex: number;
+  valid: boolean;
+  errors: string[];
+  normalized: BulkFuelNormalizedRow;
+}
+
+export interface BulkFuelResult {
+  dryRun: boolean;
+  totalRows: number;
+  validCount: number;
+  errorCount: number;
+  insertedCount: number;
+  rows: BulkFuelValidationRow[];
+}
+
+export interface BulkMaintNormalizedRow {
+  vehicleNumber: string;
+  serviceDate: string;
+  serviceType: string;
+  cost: number | null;
+  odometerKm: number | null;
+  nextDueDate: string;
+  nextDueKm: number | null;
+  vendorOrNotes: string;
+}
+
+export interface BulkMaintValidationRow {
+  rowIndex: number;
+  valid: boolean;
+  errors: string[];
+  normalized: BulkMaintNormalizedRow;
+}
+
+export interface BulkMaintResult {
+  dryRun: boolean;
+  totalRows: number;
+  validCount: number;
+  errorCount: number;
+  insertedCount: number;
+  rows: BulkMaintValidationRow[];
+}

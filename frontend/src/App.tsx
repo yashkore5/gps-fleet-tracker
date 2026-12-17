@@ -30,6 +30,7 @@ import {
 } from "./components/FleetSidebar";
 import { HistoryMap, type StopFocusTarget } from "./components/HistoryMap";
 import { HistoryPanel } from "./components/HistoryPanel";
+import { ManageFleetPanel } from "./components/ManageFleetPanel";
 import { OperationsPanel } from "./components/OperationsPanel";
 import { ReportsPanel } from "./components/ReportsPanel";
 import { SettingsPanel } from "./components/SettingsPanel";
@@ -172,6 +173,9 @@ export default function App() {
       }));
       setVehicles(normalized);
       setTracks((prev) => updateVehicleTracks(prev, normalized));
+      setSelectedVehicleId((prevId) =>
+        prevId && normalized.some((v) => v.vehicleId === prevId) ? prevId : null,
+      );
       setError(null);
     } catch (err) {
       setError(extractErrorMessage(err, "Unable to load live fleet data"));
@@ -653,6 +657,9 @@ export default function App() {
                 error={dailyError}
                 timeFormat={settings.timeFormat}
                 isLight={isLight}
+                geofences={geofences}
+                minStopSec={settings.minStopSec}
+                minTripBreakSec={settings.minTripBreakSec}
                 onRefresh={() =>
                   void loadDailyReport(selectedVehicle.vehicleId, dailyDate)
                 }
@@ -683,6 +690,7 @@ export default function App() {
           }
           reportsContent={
             <ReportsPanel
+              vehicles={vehicles}
               date={dailyDate}
               onDateChange={setDailyDate}
               minStopSec={settings.minStopSec}
@@ -740,6 +748,14 @@ export default function App() {
               vehicles={vehicles}
               timeFormat={settings.timeFormat}
               isLight={isLight}
+            />
+          }
+          manageContent={
+            <ManageFleetPanel
+              isLight={isLight}
+              onFleetChanged={async () => {
+                await Promise.all([loadFleet(), refreshGeofences()]);
+              }}
             />
           }
           settingsContent={

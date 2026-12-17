@@ -88,10 +88,13 @@ function serializeTrip(doc: {
     | { _id?: Types.ObjectId; name?: string; category?: string }
     | Types.ObjectId;
 
-  const extractId = (ref: unknown) =>
-    ref && typeof ref === "object" && "_id" in ref && ref._id
-      ? String(ref._id)
-      : String(ref);
+  const extractId = (ref: unknown) => {
+    if (!ref) return "";
+    if (typeof ref === "object" && "_id" in ref && ref._id) {
+      return String(ref._id);
+    }
+    return String(ref);
+  };
 
   return {
     id: doc._id.toString(),

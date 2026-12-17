@@ -12,6 +12,7 @@ import {
   Route,
   Search,
   Settings,
+  SlidersHorizontal,
   Truck,
   X,
 } from "lucide-react";
@@ -31,6 +32,7 @@ export type SidebarSection =
   | "zones"
   | "trips"
   | "operations"
+  | "manage"
   | "settings";
 
 interface FleetSidebarProps {
@@ -52,6 +54,7 @@ interface FleetSidebarProps {
   zonesContent?: ReactNode;
   tripsContent?: ReactNode;
   operationsContent?: ReactNode;
+  manageContent?: ReactNode;
   settingsContent?: ReactNode;
 }
 
@@ -117,6 +120,7 @@ const NAV_ITEMS: Array<{
   { id: "zones", label: "Zones", icon: MapPinned },
   { id: "trips", label: "Trips", icon: Route },
   { id: "operations", label: "Fuel & Maint", icon: Fuel },
+  { id: "manage", label: "Manage", icon: SlidersHorizontal },
 ];
 
 export function FleetSidebar({
@@ -138,6 +142,7 @@ export function FleetSidebar({
   zonesContent,
   tripsContent,
   operationsContent,
+  manageContent,
   settingsContent,
 }: FleetSidebarProps) {
   const [editingDeviceId, setEditingDeviceId] = useState<string | null>(null);
@@ -270,7 +275,8 @@ export function FleetSidebar({
           section === "reports" ||
           section === "zones" ||
           section === "trips" ||
-          section === "operations"
+          section === "operations" ||
+          section === "manage"
             ? "w-[430px]"
             : "w-80"
         }`}
@@ -285,6 +291,8 @@ export function FleetSidebar({
           <div className="flex min-h-0 flex-1 flex-col">{tripsContent}</div>
         ) : section === "operations" ? (
           <div className="flex min-h-0 flex-1 flex-col">{operationsContent}</div>
+        ) : section === "manage" ? (
+          <div className="flex min-h-0 flex-1 flex-col">{manageContent}</div>
         ) : section === "settings" ? (
           <div className="flex min-h-0 flex-1 flex-col">{settingsContent}</div>
         ) : (

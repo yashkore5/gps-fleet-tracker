@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import {
   Router,
   type NextFunction,
@@ -7,6 +8,7 @@ import {
 import { Types } from "mongoose";
 import { z } from "zod";
 import { Device, type DeviceStatus } from "../models/Device";
+import { GpsTelemetry } from "../models/GpsTelemetry";
 import { LatestLocation } from "../models/LatestLocation";
 import { Vehicle } from "../models/Vehicle";
 import {
@@ -15,7 +17,9 @@ import {
   DEFAULT_MIN_TRIP_BREAK_SEC,
   IST_TIMEZONE,
   getDailyVehicleReport,
+  getTodayIstDateString,
   getVehicleHistory,
+  isValidCoordinate,
   istDateToUtcRange,
   type TripAnalyticsResult,
 } from "../services/history.service";
@@ -276,6 +280,178 @@ trackingRouter.get(
       });
     } catch (err) {
       next(err);
+    }
+  },
+);
+
+const exportQuerySchema = z
+  .object({
+    from: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "from must be in YYYY-MM-DD format")
+      .refine((val) => {
+        try {
+          istDateToUtcRange(val);
+          return true;
+        } catch {
+          return false;
+        }
+      }, "Invalid from calendar date")
+      .optional(),
+    to: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "to must be in YYYY-MM-DD format")
+      .refine((val) => {
+        try {
+          istDateToUtcRange(val);
+          return true;
+        } catch {
+          return false;
+        }
+      }, "Invalid to calendar date")
+      .optional(),
+    timeFormat: z.enum(["12h", "24h"]).optional().default("12h"),
+  })
+  .superRefine((data, ctx) => {
+    if (data.from && data.to && data.from > data.to) {
+      ctx.addIssue({
+        code: "custom",
+        message: "from must be earlier than or equal to to",
+        path: ["from"],
+      });
+    }
+  });
+
+const exportIstFormatters: Record<"12h" | "24h", Intl.DateTimeFormat> = {
+  "12h": new Intl.DateTimeFormat("en-IN", {
+    timeZone: IST_TIMEZONE,
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: true,
+  }),
+  "24h": new Intl.DateTimeFormat("en-IN", {
+    timeZone: IST_TIMEZONE,
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }),
+};
+
+function escapeCsvCell(value: string | number): string {
+  const str = String(value);
+  return /[",\n\r]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+}
+
+trackingRouter.get(
+  "/:vehicleId/export",
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const parsedParams = historyParamsSchema.safeParse(req.params);
+      if (!parsedParams.success) {
+        res.status(400).json({
+          error: "Invalid vehicleId",
+          details: parsedParams.error.issues,
+        });
+        return;
+      }
+
+      const parsedQuery = exportQuerySchema.safeParse(req.query);
+      if (!parsedQuery.success) {
+        res.status(400).json({
+          error: "Validation failed",
+          details: parsedQuery.error.issues,
+        });
+        return;
+      }
+
+      const { vehicleId } = parsedParams.data;
+      const vehicle = await Vehicle.findById(vehicleId)
+        .select("vehicleNumber")
+        .lean();
+      if (!vehicle) {
+        res.status(404).json({ error: `Vehicle "${vehicleId}" not found` });
+        return;
+      }
+
+      const todayIst = getTodayIstDateString();
+      const fromDate = parsedQuery.data.from ?? parsedQuery.data.to ?? todayIst;
+      const toDate = parsedQuery.data.to ?? parsedQuery.data.from ?? todayIst;
+      if (fromDate > toDate) {
+        res.status(400).json({ error: "from must be earlier than or equal to to" });
+        return;
+      }
+
+      const utcFrom = istDateToUtcRange(fromDate).from;
+      const utcTo = istDateToUtcRange(toDate).to;
+      const formatter = exportIstFormatters[parsedQuery.data.timeFormat];
+      const safeVehicle = vehicle.vehicleNumber.replace(/[^a-zA-Z0-9_-]/g, "_");
+      const filename = `${safeVehicle}-${fromDate}-to-${toDate}-gps.csv`;
+
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+      res.setHeader("Cache-Control", "no-store");
+
+      const cursor = GpsTelemetry.find({
+        vehicleId: vehicle._id,
+        deviceTimestamp: { $gte: utcFrom, $lte: utcTo },
+      })
+        .select("location.coordinates speed deviceTimestamp")
+        .sort({ deviceTimestamp: 1 })
+        .lean()
+        .cursor();
+
+      let closed = false;
+      req.on("close", () => {
+        closed = true;
+        void cursor.close();
+      });
+
+      const writeLine = async (line: string): Promise<boolean> => {
+        if (closed || res.writableEnded) return false;
+        const ok = res.write(line);
+        if (!ok && !closed) {
+          await once(res, "drain");
+        }
+        return !closed;
+      };
+
+      try {
+        await writeLine("Timestamp (IST),Latitude,Longitude,Speed (km/h)\r\n");
+
+        for await (const doc of cursor) {
+          if (closed) break;
+          const coords = doc.location?.coordinates;
+          if (!Array.isArray(coords) || coords.length !== 2) continue;
+          const [lng, lat] = coords;
+          if (!isValidCoordinate(lat, lng)) continue;
+          const speed = typeof doc.speed === "number" && Number.isFinite(doc.speed) ? doc.speed : 0;
+          const tsStr = formatter.format(doc.deviceTimestamp).replace(/\b(am|pm)\b/gi, (m) => m.toUpperCase());
+          const line = `${escapeCsvCell(tsStr)},${lat.toFixed(6)},${lng.toFixed(6)},${speed.toFixed(1)}\r\n`;
+          const canContinue = await writeLine(line);
+          if (!canContinue) break;
+        }
+      } finally {
+        await cursor.close().catch(() => undefined);
+        if (!res.writableEnded) {
+          res.end();
+        }
+      }
+    } catch (err) {
+      if (!res.headersSent) {
+        next(err);
+      } else {
+        res.end();
+      }
     }
   },
 );
