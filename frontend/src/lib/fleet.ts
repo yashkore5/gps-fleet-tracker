@@ -7,6 +7,9 @@ import type {
   LocationUpdatePayload,
   MultiPeriodAnalyticsResponse,
   MultiPeriodVehicleReport,
+  PeriodDailyRow,
+  PeriodMonthlyRow,
+  PeriodVehicleSummaryTotals,
   TimeFormat,
   VehicleHistoryResponse,
   VehicleStatus,
@@ -356,6 +359,87 @@ export function getIstDateString(
   const month = String(istShifted.getUTCMonth() + 1).padStart(2, "0");
   const day = String(istShifted.getUTCDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+const MONTH_SHORT = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+export function formatIstReadableDate(dateStr: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  if (!match) return dateStr;
+  const year = match[1];
+  const monthIdx = Number(match[2]) - 1;
+  const day = match[3];
+  const monthName = MONTH_SHORT[monthIdx];
+  if (!monthName) return dateStr;
+  return `${day} ${monthName} ${year}`;
+}
+
+export function formatIstReadableMonth(monthStr: string): string {
+  const match = /^(\d{4})-(\d{2})/.exec(monthStr.trim());
+  if (!match) return monthStr;
+  const year = match[1];
+  const monthIdx = Number(match[2]) - 1;
+  const monthName = MONTH_SHORT[monthIdx];
+  if (!monthName) return monthStr;
+  return `${monthName} ${year}`;
+}
+
+export function isNonEmptyDailyRow(row: PeriodDailyRow): boolean {
+  return (
+    row.distanceKm > 0 ||
+    row.trips > 0 ||
+    row.stops > 0 ||
+    row.movingDurationSec > 0 ||
+    row.fuelLiters > 0 ||
+    row.fuelCost > 0 ||
+    row.maintenanceCost > 0 ||
+    row.maintenanceCount > 0
+  );
+}
+
+export function isNonEmptyMonthlyRow(row: PeriodMonthlyRow): boolean {
+  return (
+    row.distanceKm > 0 ||
+    row.activeDays > 0 ||
+    row.trips > 0 ||
+    row.stops > 0 ||
+    row.movingDurationSec > 0 ||
+    row.fuelLiters > 0 ||
+    row.fuelCost > 0 ||
+    row.maintenanceCost > 0 ||
+    row.maintenanceCount > 0
+  );
+}
+
+export function getVehicleTotalCost(
+  totals: Pick<PeriodVehicleSummaryTotals, "fuelCost" | "maintenanceCost" | "totalCost">,
+): number {
+  return totals.totalCost ?? Math.round((totals.fuelCost + totals.maintenanceCost) * 100) / 100;
+}
+
+export function getVehicleCostPerKm(
+  totals: Pick<
+    PeriodVehicleSummaryTotals,
+    "distanceKm" | "fuelCost" | "maintenanceCost" | "totalCost" | "costPerKm"
+  >,
+): number | null {
+  if (totals.costPerKm !== undefined) return totals.costPerKm;
+  if (totals.distanceKm <= 0) return null;
+  const total = getVehicleTotalCost(totals);
+  return Math.round((total / totals.distanceKm) * 100) / 100;
 }
 
 export function istDateTimeToIso(

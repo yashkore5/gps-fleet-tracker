@@ -437,6 +437,8 @@ export interface PeriodVehicleSummaryTotals {
   avgKmPerLiter: number | null;
   maintenanceCost: number;
   maintenanceCount: number;
+  totalCost?: number;
+  costPerKm?: number | null;
 }
 
 export interface MultiPeriodVehicleReport {
@@ -473,6 +475,8 @@ export interface MultiPeriodAnalyticsResponse {
     avgKmPerLiter: number | null;
     totalMaintenanceCost: number;
     totalMaintenanceCount: number;
+    totalCost?: number;
+    costPerKm?: number | null;
   };
   vehicles: MultiPeriodVehicleReport[];
 }

@@ -556,7 +556,7 @@ export default function App() {
     <div
       data-theme={settings.theme}
       style={rootStyle}
-      className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--fleet-bg)] text-[var(--fleet-text)]"
+      className="print-app-shell flex h-screen w-screen flex-col overflow-hidden bg-[var(--fleet-bg)] text-[var(--fleet-text)]"
     >
       <Toaster
         position="top-right"
@@ -570,7 +570,7 @@ export default function App() {
         }}
       />
 
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--fleet-border)] bg-[var(--fleet-surface)] px-4">
+      <header className="print:hidden flex h-12 shrink-0 items-center justify-between border-b border-[var(--fleet-border)] bg-[var(--fleet-surface)] px-4">
         <div className="flex items-center gap-2.5">
           <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--fleet-accent-soft)] text-[var(--fleet-accent)] ring-1 ring-[var(--fleet-accent-ring)]">
             <Navigation className="h-4 w-4" />
@@ -632,7 +632,7 @@ export default function App() {
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="print-main-row flex min-h-0 flex-1 overflow-hidden">
         <FleetSidebar
           section={section}
           onSectionChange={setSection}
@@ -767,44 +767,46 @@ export default function App() {
           }
         />
 
-        {section === "history" ? (
-          <HistoryMap
-            history={historyData}
-            timeFormat={settings.timeFormat}
-            accentHex={accentPreset.hex}
-            darkMapTiles={settings.darkMapTiles}
-            showMapLabels={settings.showMapLabels}
-            stopFocusTarget={stopFocusTarget}
-            onSelectStop={handleSelectStop}
-          />
-        ) : (
-          <FleetMap
-            vehicles={vehicles}
-            tracks={tracks}
-            selectedVehicleId={selectedVehicleId}
-            focusTarget={focusTarget}
-            geofences={geofences}
-            zoneFocusTarget={zoneFocusTarget}
-            zonePicker={{
-              active: pickCoordsActive,
-              latitude: pickedCoords?.latitude ?? null,
-              longitude: pickedCoords?.longitude ?? null,
-              radiusMeters: draftRadiusMeters,
-              onPickCoordinates: (latitude, longitude) => {
-                setPickedCoords({ latitude, longitude });
-                setPickCoordsActive(false);
-              },
-            }}
-            selectedDailyRoute={selectedDailyRoute}
-            timeFormat={settings.timeFormat}
-            accentHex={accentPreset.hex}
-            darkMapTiles={settings.darkMapTiles}
-            showMapLabels={settings.showMapLabels}
-            trailVisibility={settings.trailVisibility}
-            followSelected={settings.followSelected}
-            onSelectVehicle={(id) => handleSelectVehicle(id, false)}
-          />
-        )}
+        <div className="flex h-full min-w-0 flex-1 print:hidden">
+          {section === "history" ? (
+            <HistoryMap
+              history={historyData}
+              timeFormat={settings.timeFormat}
+              accentHex={accentPreset.hex}
+              darkMapTiles={settings.darkMapTiles}
+              showMapLabels={settings.showMapLabels}
+              stopFocusTarget={stopFocusTarget}
+              onSelectStop={handleSelectStop}
+            />
+          ) : (
+            <FleetMap
+              vehicles={vehicles}
+              tracks={tracks}
+              selectedVehicleId={selectedVehicleId}
+              focusTarget={focusTarget}
+              geofences={geofences}
+              zoneFocusTarget={zoneFocusTarget}
+              zonePicker={{
+                active: pickCoordsActive,
+                latitude: pickedCoords?.latitude ?? null,
+                longitude: pickedCoords?.longitude ?? null,
+                radiusMeters: draftRadiusMeters,
+                onPickCoordinates: (latitude, longitude) => {
+                  setPickedCoords({ latitude, longitude });
+                  setPickCoordsActive(false);
+                },
+              }}
+              selectedDailyRoute={selectedDailyRoute}
+              timeFormat={settings.timeFormat}
+              accentHex={accentPreset.hex}
+              darkMapTiles={settings.darkMapTiles}
+              showMapLabels={settings.showMapLabels}
+              trailVisibility={settings.trailVisibility}
+              followSelected={settings.followSelected}
+              onSelectVehicle={(id) => handleSelectVehicle(id, false)}
+            />
+          )}
+        </div>
       </div>
     </div>
   );

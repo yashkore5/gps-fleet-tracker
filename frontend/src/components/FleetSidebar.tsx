@@ -217,11 +217,11 @@ export function FleetSidebar({
   const conn = CONNECTION_BADGE[connectionState];
 
   return (
-    <div className="flex h-full shrink-0">
+    <div className="print-sidebar-shell flex h-full shrink-0">
       {/* Column 1: Multi-section Navigation Rail */}
       <nav
         aria-label="Workspace sections"
-        className="flex h-full w-16 shrink-0 flex-col items-center justify-between border-r border-[var(--fleet-border)] bg-[var(--fleet-bg)] py-2.5 text-[var(--fleet-text)]"
+        className="print:hidden flex h-full w-16 shrink-0 flex-col items-center justify-between border-r border-[var(--fleet-border)] bg-[var(--fleet-bg)] py-2.5 text-[var(--fleet-text)]"
       >
         <div className="flex w-full flex-col items-center gap-1.5 px-1.5">
           {NAV_ITEMS.map((item) => {
@@ -271,7 +271,7 @@ export function FleetSidebar({
 
       {/* Column 2: Active Module Column */}
       <aside
-        className={`flex h-full shrink-0 flex-col border-r border-[var(--fleet-border)] bg-[var(--fleet-surface)] text-[var(--fleet-text)] ${
+        className={`print-report-aside flex h-full shrink-0 flex-col border-r border-[var(--fleet-border)] bg-[var(--fleet-surface)] text-[var(--fleet-text)] ${
           section === "reports" ||
           section === "zones" ||
           section === "trips" ||

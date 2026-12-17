@@ -1,7 +1,9 @@
 import axios from "axios";
 import {
   AlertCircle,
+  BarChart3,
   Calendar,
+  ChevronDown,
   Download,
   Gauge,
   Loader2,
@@ -13,17 +15,24 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { fetchMultiPeriodAnalytics } from "../api/tracking";
+import toast from "react-hot-toast";
 import {
-  exportSingleVehicleAnalyticsCsv,
+  downloadFleetReportExport,
+  fetchMultiPeriodAnalytics,
+} from "../api/tracking";
+import {
   exportVehicleHistoryCsv,
   findMatchingGeofenceName,
   formatDuration,
   formatIst,
+  formatIstReadableDate,
+  formatIstReadableMonth,
   formatIstTime,
   getDisplayVehicleStatus,
   getIstDateString,
   getVehicleDisplayLabel,
+  isNonEmptyDailyRow,
+  isNonEmptyMonthlyRow,
 } from "../lib/fleet";
 import type {
   DisplayVehicleStatus,
@@ -34,6 +43,7 @@ import type {
   TimeFormat,
   VehicleHistoryResponse,
 } from "../types/tracking";
+import { ReportCharts } from "./ReportCharts";
 
 interface VehicleDailyPanelProps {
   vehicle: LiveVehicle;
@@ -82,6 +92,45 @@ const DISPLAY_STATUS_STYLE: Record<
   },
 };
 
+function CollapsibleGraphSection({
+  open,
+  onToggle,
+  children,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between rounded-lg border border-[var(--fleet-border)] bg-[var(--fleet-surface-alt)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--fleet-text)] transition hover:border-[var(--fleet-accent)]/60"
+      >
+        <span className="inline-flex items-center gap-1.5">
+          <BarChart3 className="h-3.5 w-3.5 text-[var(--fleet-accent)]" />
+          <span>{open ? "Hide Graphs" : "Show Graphs"}</span>
+        </span>
+        <ChevronDown
+          className={`h-3.5 w-3.5 text-[var(--fleet-text-muted)] transition-transform duration-200 ${
+            open ? "rotate-180" : ""
+          }`}
+        />
+      </button>
+
+      <div
+        className={`grid transition-all duration-200 ease-out ${
+          open ? "mt-2 grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+        }`}
+      >
+        <div className="min-h-0 overflow-hidden">{open ? children : null}</div>
+      </div>
+    </div>
+  );
+}
+
 export function VehicleDailyPanel({
   vehicle,
   date,
@@ -116,6 +165,11 @@ export function VehicleDailyPanel({
     useState<MultiPeriodAnalyticsResponse | null>(null);
   const [periodLoading, setPeriodLoading] = useState(false);
   const [periodError, setPeriodError] = useState<string | null>(null);
+  const [hideEmptyPeriods, setHideEmptyPeriods] = useState(true);
+  const [showGraphs, setShowGraphs] = useState(false);
+  const [exportingFormat, setExportingFormat] = useState<"xlsx" | "csv" | null>(
+    null,
+  );
 
   const loadPeriodReport = useCallback(async () => {
     if (periodMode === "daily") return;
@@ -172,6 +226,31 @@ export function VehicleDailyPanel({
       report.trips.length > 0 ||
       report.stops.length > 0);
   const singlePeriodVehicle = periodReport?.vehicles[0] ?? null;
+
+  const handleVehiclePeriodExport = async (format: "xlsx" | "csv") => {
+    setExportingFormat(format);
+    try {
+      const filename = await downloadFleetReportExport({
+        mode: periodMode,
+        ...(periodMode === "range" ? { from: rangeFrom, to: rangeTo } : {}),
+        ...(periodMode === "monthly" ? { from: monthFrom, to: monthTo } : {}),
+        ...(periodMode === "yearly" ? { year } : {}),
+        vehicleIds: [vehicle.vehicleId],
+        minStopSec,
+        minTripBreakSec,
+        format,
+        timeFormat,
+        hideEmptyPeriods,
+      });
+      toast.success(`Downloaded ${filename}`);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : `Failed to export ${format}`,
+      );
+    } finally {
+      setExportingFormat(null);
+    }
+  };
 
   return (
     <section
@@ -378,24 +457,56 @@ export function VehicleDailyPanel({
               </button>
             </div>
 
-            <button
-              type="button"
-              disabled={!singlePeriodVehicle || !periodReport || periodLoading}
-              onClick={() =>
-                singlePeriodVehicle &&
-                periodReport &&
-                exportSingleVehicleAnalyticsCsv(
-                  singlePeriodVehicle,
-                  periodReport,
-                  timeFormat,
-                  geofences,
-                )
-              }
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--fleet-border)] bg-[var(--fleet-surface-alt)] px-3 py-1.5 text-xs font-medium text-[var(--fleet-text)] transition hover:opacity-90 disabled:opacity-45"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Export {periodMode === "range" ? "Range" : periodMode === "monthly" ? "Monthly" : "Yearly"} CSV
-            </button>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                disabled={
+                  !singlePeriodVehicle ||
+                  !periodReport ||
+                  periodLoading ||
+                  exportingFormat !== null
+                }
+                onClick={() => void handleVehiclePeriodExport("xlsx")}
+                className="inline-flex items-center justify-center gap-1 rounded-lg bg-[var(--fleet-accent)] px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-[var(--fleet-accent-hover)] disabled:opacity-45"
+              >
+                {exportingFormat === "xlsx" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                Excel (.xlsx)
+              </button>
+              <button
+                type="button"
+                disabled={
+                  !singlePeriodVehicle ||
+                  !periodReport ||
+                  periodLoading ||
+                  exportingFormat !== null
+                }
+                onClick={() => void handleVehiclePeriodExport("csv")}
+                className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--fleet-border)] bg-[var(--fleet-surface-alt)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--fleet-text)] transition hover:opacity-90 disabled:opacity-45"
+              >
+                {exportingFormat === "csv" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                CSV
+              </button>
+            </div>
+
+            {periodMode === "range" || periodMode === "monthly" ? (
+              <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--fleet-text-muted)] select-none">
+                <input
+                  type="checkbox"
+                  checked={hideEmptyPeriods}
+                  onChange={(e) => setHideEmptyPeriods(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[var(--fleet-accent)]"
+                />
+                <span>Hide empty {periodMode === "range" ? "days" : "months"}</span>
+              </label>
+            ) : null}
           </div>
         )}
       </div>
@@ -470,59 +581,86 @@ export function VehicleDailyPanel({
                   </div>
                 </div>
 
+                {periodReport &&
+                (periodMode === "range" || periodMode === "monthly") ? (
+                  <CollapsibleGraphSection
+                    open={showGraphs}
+                    onToggle={() => setShowGraphs((s) => !s)}
+                  >
+                    <ReportCharts
+                      report={periodReport}
+                      vehicles={[singlePeriodVehicle]}
+                      hideEmptyPeriods={hideEmptyPeriods}
+                      isLight={isLight}
+                      compact
+                    />
+                  </CollapsibleGraphSection>
+                ) : null}
+
                 {periodMode === "range" && singlePeriodVehicle.dailyRows ? (
                   <div className="space-y-1.5">
-                    {singlePeriodVehicle.dailyRows.map((row) => (
-                      <div
-                        key={row.date}
-                        className="rounded-lg border border-[var(--fleet-border)] bg-[var(--fleet-bg)] px-2.5 py-2 text-[11px]"
-                      >
-                        <div className="flex items-center justify-between font-semibold">
-                          <span>{row.date}</span>
-                          <span>{row.distanceKm.toFixed(2)} km</span>
+                    {singlePeriodVehicle.dailyRows
+                      .filter(
+                        (row) => !hideEmptyPeriods || isNonEmptyDailyRow(row),
+                      )
+                      .map((row) => (
+                        <div
+                          key={row.date}
+                          className="rounded-lg border border-[var(--fleet-border)] bg-[var(--fleet-bg)] px-2.5 py-2 text-[11px]"
+                        >
+                          <div className="flex items-center justify-between font-semibold">
+                            <span>{formatIstReadableDate(row.date)}</span>
+                            <span>{row.distanceKm.toFixed(2)} km</span>
+                          </div>
+                          <div className="mt-0.5 flex items-center justify-between text-[var(--fleet-text-muted)]">
+                            <span>
+                              {row.trips} trips · {row.stops} stops ·{" "}
+                              {formatDuration(row.movingDurationSec)}
+                            </span>
+                            <span>
+                              {row.fuelLiters > 0
+                                ? `${row.fuelLiters.toFixed(1)}L`
+                                : ""}
+                              {row.maintenanceCost > 0
+                                ? ` · ₹${Math.round(row.maintenanceCost)}`
+                                : ""}
+                            </span>
+                          </div>
                         </div>
-                        <div className="mt-0.5 flex items-center justify-between text-[var(--fleet-text-muted)]">
-                          <span>
-                            {row.trips} trips · {row.stops} stops ·{" "}
-                            {formatDuration(row.movingDurationSec)}
-                          </span>
-                          <span>
-                            {row.fuelLiters > 0 ? `${row.fuelLiters.toFixed(1)}L` : ""}
-                            {row.maintenanceCost > 0
-                              ? ` · ₹${Math.round(row.maintenanceCost)}`
-                              : ""}
-                          </span>
-                        </div>
-                      </div>
-                    ))}
+                      ))}
                   </div>
                 ) : null}
 
                 {periodMode === "monthly" && singlePeriodVehicle.monthlyRows ? (
                   <div className="space-y-1.5">
-                    {singlePeriodVehicle.monthlyRows.map((row) => (
-                      <div
-                        key={row.month}
-                        className="rounded-lg border border-[var(--fleet-border)] bg-[var(--fleet-bg)] px-2.5 py-2 text-[11px]"
-                      >
-                        <div className="flex items-center justify-between font-semibold">
-                          <span>{row.month}</span>
-                          <span>{row.distanceKm.toFixed(1)} km</span>
+                    {singlePeriodVehicle.monthlyRows
+                      .filter(
+                        (row) =>
+                          !hideEmptyPeriods || isNonEmptyMonthlyRow(row),
+                      )
+                      .map((row) => (
+                        <div
+                          key={row.month}
+                          className="rounded-lg border border-[var(--fleet-border)] bg-[var(--fleet-bg)] px-2.5 py-2 text-[11px]"
+                        >
+                          <div className="flex items-center justify-between font-semibold">
+                            <span>{formatIstReadableMonth(row.month)}</span>
+                            <span>{row.distanceKm.toFixed(1)} km</span>
+                          </div>
+                          <div className="mt-0.5 flex items-center justify-between text-[var(--fleet-text-muted)]">
+                            <span>
+                              {row.activeDays}d · {row.trips} trips
+                            </span>
+                            <span>
+                              {row.fuelLiters.toFixed(1)}L (
+                              {row.avgKmPerLiter !== null
+                                ? `${row.avgKmPerLiter.toFixed(2)} km/L`
+                                : "--"}
+                              )
+                            </span>
+                          </div>
                         </div>
-                        <div className="mt-0.5 flex items-center justify-between text-[var(--fleet-text-muted)]">
-                          <span>
-                            {row.activeDays}d · {row.trips} trips
-                          </span>
-                          <span>
-                            {row.fuelLiters.toFixed(1)}L (
-                            {row.avgKmPerLiter !== null
-                              ? `${row.avgKmPerLiter.toFixed(2)} km/L`
-                              : "--"}
-                            )
-                          </span>
-                        </div>
-                      </div>
-                    ))}
+                      ))}
                   </div>
                 ) : null}
               </>
@@ -594,6 +732,43 @@ export function VehicleDailyPanel({
                     </div>
                   </div>
                 </div>
+
+                {report.trips.length > 0 ? (
+                  <CollapsibleGraphSection
+                    open={showGraphs}
+                    onToggle={() => setShowGraphs((s) => !s)}
+                  >
+                    <ReportCharts
+                      report={{
+                        mode: "daily",
+                        fromDate: date,
+                        toDate: date,
+                        timezone: "Asia/Kolkata",
+                        fleetSummary: {
+                          totalVehicles: 1,
+                          vehiclesWithActivity: 1,
+                          totalDistanceKm: report.summary.totalDistanceKm,
+                          totalTrips: report.trips.length,
+                          totalStops: report.stops.length,
+                          totalMovingDurationSec:
+                            report.summary.movingDurationSec,
+                          totalStoppedDurationSec:
+                            report.summary.stoppedDurationSec,
+                          totalFuelLiters: 0,
+                          totalFuelCost: 0,
+                          avgKmPerLiter: null,
+                          totalMaintenanceCost: 0,
+                          totalMaintenanceCount: 0,
+                        },
+                        vehicles: [],
+                      }}
+                      hideEmptyPeriods={hideEmptyPeriods}
+                      isLight={isLight}
+                      compact
+                      dailyTrips={report.trips}
+                    />
+                  </CollapsibleGraphSection>
+                ) : null}
 
                 <div
                   role="tablist"

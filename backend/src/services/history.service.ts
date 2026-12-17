@@ -992,6 +992,18 @@ export interface PeriodVehicleSummaryTotals {
   avgKmPerLiter: number | null;
   maintenanceCost: number;
   maintenanceCount: number;
+  totalCost: number;
+  costPerKm: number | null;
+}
+
+function computeCostMetrics(
+  distanceKm: number,
+  fuelCost: number,
+  maintenanceCost: number,
+): { totalCost: number; costPerKm: number | null } {
+  const totalCost = roundTo(fuelCost + maintenanceCost, 2);
+  const costPerKm = distanceKm > 0 ? roundTo(totalCost / distanceKm, 2) : null;
+  return { totalCost, costPerKm };
 }
 
 export interface MultiPeriodVehicleReport {
@@ -1028,6 +1040,8 @@ export interface MultiPeriodAnalyticsResult {
     avgKmPerLiter: number | null;
     totalMaintenanceCost: number;
     totalMaintenanceCount: number;
+    totalCost: number;
+    costPerKm: number | null;
   };
   vehicles: MultiPeriodVehicleReport[];
 }
@@ -1165,6 +1179,12 @@ export async function getMultiPeriodAnalytics(
       totalMaintenanceCost += maintenanceCost;
       totalMaintenanceCount += maintenanceCount;
 
+      const costMetrics = computeCostMetrics(
+        v.summary.totalDistanceKm,
+        fuelCost,
+        maintenanceCost,
+      );
+
       return {
         vehicleId: v.vehicleId,
         vehicleNumber: v.vehicleNumber,
@@ -1189,6 +1209,7 @@ export async function getMultiPeriodAnalytics(
               : null,
           maintenanceCost,
           maintenanceCount,
+          ...costMetrics,
         },
         summary: v.summary,
         trips: v.trips,
@@ -1197,6 +1218,13 @@ export async function getMultiPeriodAnalytics(
     });
 
     const totalDistanceKm = daily.fleetSummary.totalDistanceKm;
+    const roundedFuelCost = roundTo(totalFuelCost, 2);
+    const roundedMaintCost = roundTo(totalMaintenanceCost, 2);
+    const fleetCostMetrics = computeCostMetrics(
+      totalDistanceKm,
+      roundedFuelCost,
+      roundedMaintCost,
+    );
     return {
       mode: "daily",
       fromDate: date,
@@ -1205,13 +1233,14 @@ export async function getMultiPeriodAnalytics(
       fleetSummary: {
         ...daily.fleetSummary,
         totalFuelLiters: roundTo(totalFuelLiters, 2),
-        totalFuelCost: roundTo(totalFuelCost, 2),
+        totalFuelCost: roundedFuelCost,
         avgKmPerLiter:
           totalFuelLiters > 0 && totalDistanceKm > 0
             ? roundTo(totalDistanceKm / totalFuelLiters, 2)
             : null,
-        totalMaintenanceCost: roundTo(totalMaintenanceCost, 2),
+        totalMaintenanceCost: roundedMaintCost,
         totalMaintenanceCount,
+        ...fleetCostMetrics,
       },
       vehicles,
     };
@@ -1282,6 +1311,8 @@ export async function getMultiPeriodAnalytics(
         avgKmPerLiter: null,
         totalMaintenanceCost: 0,
         totalMaintenanceCount: 0,
+        totalCost: 0,
+        costPerKm: null,
       },
       vehicles: [],
     };
@@ -1740,6 +1771,14 @@ export async function getMultiPeriodAnalytics(
     fleetMaintCost += vMaintCost;
     fleetMaintCount += vMaintCount;
 
+    const roundedFuelCost = roundTo(vFuelCost, 2);
+    const roundedMaintCost = roundTo(vMaintCost, 2);
+    const vCostMetrics = computeCostMetrics(
+      roundedDist,
+      roundedFuelCost,
+      roundedMaintCost,
+    );
+
     return {
       vehicleId: vId,
       vehicleNumber: vehicle.vehicleNumber,
@@ -1761,13 +1800,14 @@ export async function getMultiPeriodAnalytics(
           vMovingSec > 0 ? roundTo(vWeightedSpeedSum / vMovingSec, 2) : 0,
         maxSpeedKmh: roundTo(vMaxSpeed, 2),
         fuelLiters: roundedLiters,
-        fuelCost: roundTo(vFuelCost, 2),
+        fuelCost: roundedFuelCost,
         avgKmPerLiter:
           roundedLiters > 0 && roundedDist > 0
             ? roundTo(roundedDist / roundedLiters, 2)
             : null,
-        maintenanceCost: roundTo(vMaintCost, 2),
+        maintenanceCost: roundedMaintCost,
         maintenanceCount: vMaintCount,
+        ...vCostMetrics,
       },
       ...(options.mode === "range" ? { dailyRows } : {}),
       ...(options.mode === "monthly" ? { monthlyRows } : {}),
@@ -1776,6 +1816,13 @@ export async function getMultiPeriodAnalytics(
 
   const roundedFleetDist = roundTo(fleetDistanceKm, 3);
   const roundedFleetLiters = roundTo(fleetFuelLiters, 2);
+  const roundedFleetFuelCost = roundTo(fleetFuelCost, 2);
+  const roundedFleetMaintCost = roundTo(fleetMaintCost, 2);
+  const fleetCostMetrics = computeCostMetrics(
+    roundedFleetDist,
+    roundedFleetFuelCost,
+    roundedFleetMaintCost,
+  );
 
   return {
     mode: options.mode,
@@ -1792,13 +1839,14 @@ export async function getMultiPeriodAnalytics(
       totalMovingDurationSec: fleetMovingSec,
       totalStoppedDurationSec: fleetStoppedSec,
       totalFuelLiters: roundedFleetLiters,
-      totalFuelCost: roundTo(fleetFuelCost, 2),
+      totalFuelCost: roundedFleetFuelCost,
       avgKmPerLiter:
         roundedFleetLiters > 0 && roundedFleetDist > 0
           ? roundTo(roundedFleetDist / roundedFleetLiters, 2)
           : null,
-      totalMaintenanceCost: roundTo(fleetMaintCost, 2),
+      totalMaintenanceCost: roundedFleetMaintCost,
       totalMaintenanceCount: fleetMaintCount,
+      ...fleetCostMetrics,
     },
     vehicles: vehicleReports,
   };

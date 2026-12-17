@@ -32,3 +32,53 @@
 .fleet-map-dark-tiles .leaflet-tile-pane {
   filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%);
 }
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+
+  html,
+  body,
+  #root {
+    height: auto !important;
+    width: 100% !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .print-app-shell {
+    --fleet-bg: #ffffff !important;
+    --fleet-surface: #ffffff !important;
+    --fleet-surface-alt: #f8fafc !important;
+    --fleet-border: #cbd5e1 !important;
+    --fleet-text: #0f172a !important;
+    --fleet-text-muted: #475569 !important;
+    display: block !important;
+    height: auto !important;
+    width: 100% !important;
+    overflow: visible !important;
+  }
+
+  .print-main-row,
+  .print-sidebar-shell,
+  .print-report-aside,
+  .print-report-scroll {
+    display: block !important;
+    height: auto !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow: visible !important;
+    border: none !important;
+    padding: 0 !important;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

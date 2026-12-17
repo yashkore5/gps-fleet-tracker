@@ -204,6 +204,101 @@ export async function fetchMultiPeriodAnalytics(options: {
   return res.data;
 }
 
+export interface FleetReportExportOptions {
+  mode: ReportPeriodMode;
+  date?: string;
+  from?: string;
+  to?: string;
+  year?: string;
+  vehicleIds?: string[];
+  minStopSec?: number;
+  minTripBreakSec?: number;
+  format?: "xlsx" | "csv";
+  timeFormat?: TimeFormat;
+  hideEmptyPeriods?: boolean;
+  perVehicleSheets?: boolean;
+}
+
+function buildFallbackExportFilename(options: FleetReportExportOptions): string {
+  const ext = options.format ?? "xlsx";
+  if (options.mode === "daily") {
+    return `fleet-daily-report-${options.date ?? "today"}.${ext}`;
+  }
+  if (options.mode === "range") {
+    return `fleet-range-report-${options.from ?? ""}-to-${options.to ?? ""}.${ext}`;
+  }
+  if (options.mode === "monthly") {
+    return `fleet-monthly-report-${(options.from ?? "").slice(0, 7)}-to-${(options.to ?? "").slice(0, 7)}.${ext}`;
+  }
+  return `fleet-yearly-report-${options.year ?? "year"}.${ext}`;
+}
+
+export async function downloadFleetReportExport(
+  options: FleetReportExportOptions,
+): Promise<string> {
+  const format = options.format ?? "xlsx";
+  const params: Record<string, string | number> = {
+    mode: options.mode,
+    format,
+    timeFormat: options.timeFormat ?? "12h",
+    hideEmptyPeriods: String(options.hideEmptyPeriods ?? true),
+    perVehicleSheets: String(options.perVehicleSheets ?? false),
+  };
+  if (options.date !== undefined) params.date = options.date;
+  if (options.from !== undefined) params.from = options.from;
+  if (options.to !== undefined) params.to = options.to;
+  if (options.year !== undefined) params.year = options.year;
+  if (options.vehicleIds && options.vehicleIds.length > 0) {
+    params.vehicleIds = options.vehicleIds.join(",");
+  }
+  if (options.minStopSec !== undefined) params.minStopSec = options.minStopSec;
+  if (options.minTripBreakSec !== undefined) {
+    params.minTripBreakSec = options.minTripBreakSec;
+  }
+
+  try {
+    const res = await api.get<Blob>("/api/reports/export", {
+      params,
+      responseType: "blob",
+      timeout: 60000,
+    });
+
+    const disposition = String(res.headers["content-disposition"] ?? "");
+    const match =
+      /filename\*?=(?:UTF-8''|"?)([^";\n]+)"?/i.exec(disposition);
+    const filename = match?.[1]
+      ? decodeURIComponent(match[1].trim())
+      : buildFallbackExportFilename(options);
+
+    const url = URL.createObjectURL(res.data);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    return filename;
+  } catch (err) {
+    if (axios.isAxiosError(err) && err.response?.data instanceof Blob) {
+      const text = await err.response.data.text().catch(() => "");
+      try {
+        const parsed = JSON.parse(text) as { error?: string };
+        if (parsed.error) {
+          throw new Error(parsed.error);
+        }
+      } catch (inner) {
+        if (inner instanceof Error && inner.message !== text && text) {
+          // ignore JSON parse failure, fall through to generic message
+        } else if (inner instanceof Error) {
+          throw inner;
+        }
+      }
+    }
+    throw err;
+  }
+}
+
 export function getRawGpsExportUrl(
   vehicleId: string,
   from: string,
